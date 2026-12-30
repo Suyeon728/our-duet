@@ -78,3 +78,10 @@
  .date-edit{grid-column:4;grid-row:1/4;width:30px}
  .date-address:empty,.date-notes:empty{display:none}
 }
+
+/* Keep the date editor's action buttons usable on narrow/keyboard-constrained screens. */
+@media(max-width:760px){.date-editor{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}.date-editor .modal-actions{position:sticky;bottom:0;background:var(--paper);padding:10px 0 calc(6px + env(safe-area-inset-bottom,0px));z-index:2}.date-editor .modal-actions .button{min-height:46px;touch-action:manipulation}.date-editor #editor-error{scroll-margin-bottom:75px}}
+
+/* Home — share of this month's recorded expenses. */
+.home-spending{margin:15px 0 16px;min-width:0}.spending-bar{display:flex;height:15px;width:100%;border-radius:6px;overflow:hidden;background:#eee9e1;isolation:isolate}.spend-segment{flex-grow:0;flex-shrink:0;min-width:0;height:100%;box-shadow:inset -1px 0 rgba(255,254,250,.7)}.spend-segment:last-child{box-shadow:none}.spending-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,142px),1fr));gap:12px 17px;margin:16px 0 0;padding:0;list-style:none}.spending-item{display:grid;grid-template-columns:9px minmax(0,1fr) auto;align-items:start;gap:6px;font-size:12px;min-width:0}.spend-swatch{width:9px;height:9px;border-radius:2px;margin-top:4px}.spend-detail{display:flex;flex-direction:column;gap:3px;min-width:0}.spend-category{color:var(--muted);overflow-wrap:anywhere;line-height:1.4}.spend-value{font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.spend-percent{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}.home-budget{border-top:1px solid var(--line);padding-top:10px}.home-budget .progress{margin-top:4px}.home-budget .balance-line{align-items:center}.spending-empty{margin:12px 0 16px}.home-grid>section{min-width:0}
+@media(max-width:400px){.spending-legend{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px}.spending-item{grid-template-columns:8px minmax(0,1fr);gap:3px 5px}.spend-percent{grid-column:2;line-height:1.2}.spend-swatch{width:8px;height:8px}}
