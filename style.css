@@ -210,3 +210,63 @@
 .home-card-scroll::-webkit-scrollbar-thumb{background:#c5afa4;border:1px solid var(--paper);border-radius:12px}
 .home-card-scroll:focus-visible{outline:2px solid var(--rose);outline-offset:3px;border-radius:8px}
 @media(max-width:760px){.home-card-scroll{max-height:clamp(230px,43vh,320px);max-height:clamp(230px,43dvh,320px);padding-right:4px;overscroll-behavior-y:auto}}
+
+/* Home previews: three complete rows, with a light scrollbar for the rest. */
+.home-card-scroll{--home-row-height:72px;max-height:calc(var(--home-row-height)*3);scroll-snap-type:y proximity;scrollbar-width:thin;scrollbar-color:#c7b4a9 transparent}
+.home-card-scroll>.event-row,.home-card-scroll>.task-row{height:var(--home-row-height);min-height:var(--home-row-height);padding-top:8px;padding-bottom:8px;scroll-snap-align:start}
+.home-card-scroll .name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.35}
+.home-card-scroll .meta{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@supports selector(::-webkit-scrollbar){
+ .home-card-scroll{scrollbar-width:auto;scrollbar-color:auto}
+ .home-card-scroll::-webkit-scrollbar{width:6px}
+ .home-card-scroll::-webkit-scrollbar-track{background:transparent}
+ .home-card-scroll::-webkit-scrollbar-thumb{background:#c7b4a9;border:0;border-radius:10px}
+ .home-card-scroll::-webkit-scrollbar-button{display:none;width:0;height:0}
+ .home-card-scroll::-webkit-scrollbar-corner{background:transparent}
+}
+
+/* Shared trip planner. */
+.trip-list{padding-top:6px;padding-bottom:6px}
+.trip-overview-row{display:flex;align-items:center;gap:14px;width:100%;min-height:87px;text-align:left;padding:15px 0;border-bottom:1px solid var(--line)}
+.trip-overview-row:last-child{border-bottom:0}
+.trip-overview-row:hover{background:var(--bg)}
+.trip-symbol{height:45px;width:45px;display:grid;place-items:center;background:var(--rose-soft);color:var(--rose-dark);border-radius:14px;flex:none}
+.trip-symbol .icon{width:23px;height:23px}
+.trip-name{display:block;font-size:16px;font-weight:750;overflow-wrap:anywhere}
+.trip-summary{display:block;font-size:12px;line-height:1.6;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+.trip-chevron{color:var(--muted);font-size:23px;flex:none}
+.trip-back{margin:0 0 3px;padding-left:0}
+.trip-summary-card{margin-bottom:22px}
+.trip-header-actions{display:flex;align-items:center;gap:12px}
+.trip-destination{font-size:22px;font-weight:760;letter-spacing:-.6px;margin-bottom:6px;overflow-wrap:anywhere}
+.trip-period{font-size:14px;font-weight:650;line-height:1.5}
+.trip-summary-card>.small{margin-top:6px}
+.trip-notes{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;color:var(--muted);font-size:12px;margin-top:7px}
+.trip-general-notes{padding-top:12px;border-top:1px solid var(--line);margin-top:14px}
+.trip-itinerary-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.trip-day{margin-bottom:14px;padding-top:15px;padding-bottom:8px}
+.trip-day-head{margin-bottom:4px}
+.trip-day-title{display:flex;align-items:center;gap:10px;min-width:0}
+.trip-day-title h2{font-size:14px;white-space:normal}
+.trip-day-number{display:inline-block;flex:none;padding:6px 8px;border-radius:7px;background:var(--rose-soft);color:var(--rose-dark);font-size:10px;font-weight:750;letter-spacing:.3px}
+.trip-item{display:flex;align-items:flex-start;gap:12px;padding:15px 0;border-bottom:1px solid var(--line);min-width:0}
+.trip-item:last-child{border-bottom:0}
+.trip-time{color:var(--rose-dark);font-weight:750;min-width:43px;font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums}
+.trip-location{margin-top:5px}
+.trip-item-actions{display:flex;align-items:center;flex:none;gap:2px}
+.trip-delete{color:var(--muted)}
+.trip-delete:hover{color:var(--rose-dark)}
+@media(max-width:760px){
+ .mobile-nav{grid-template-columns:repeat(7,minmax(0,1fr));padding-left:2px;padding-right:2px}
+ .mobile-nav .nav-btn{font-size:9px;gap:4px;white-space:normal;line-height:1.2}
+ .mobile-nav .nav-btn .icon{width:20px;height:20px}
+ .trip-overview-row{gap:9px;min-height:78px;padding:12px 0}
+ .trip-symbol{width:38px;height:38px;border-radius:11px}
+ .trip-name{font-size:14px}
+ .trip-summary{font-size:11px}
+ .trip-item{gap:9px}
+ .trip-item-actions{gap:0}
+ .trip-item-actions .icon-btn{width:28px;height:32px}
+ .trip-item-actions .text-btn{padding:7px 2px;min-height:32px;font-size:11px}
+ .trip-day-title{gap:6px}
+}
