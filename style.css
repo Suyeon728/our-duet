@@ -38,3 +38,12 @@
  .date-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:355px){.date-grid{grid-template-columns:1fr}}
+/* v2.1: personal schedules and completion controls */
+.schedule-check-row{align-items:center;gap:10px}
+.schedule-check-row>input{accent-color:var(--rose);width:19px;height:19px;margin:0;flex:none;cursor:pointer}
+.schedule-edit{display:flex;align-items:center;flex:1;gap:10px;min-width:0;text-align:left;padding:3px 0}
+.schedule-check-row.done .name{text-decoration:line-through;color:var(--muted)}
+.schedule-check-row.done .meta{opacity:.75}
+.cell-label.completed{text-decoration:line-through;opacity:.7}
+.day-add-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.task-panel.both{grid-column:auto}
