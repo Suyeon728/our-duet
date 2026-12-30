@@ -213,6 +213,7 @@
 
 /* Home previews: three complete rows, with a light scrollbar for the rest. */
 .home-card-scroll{--home-row-height:72px;max-height:calc(var(--home-row-height)*3);scroll-snap-type:y proximity;scrollbar-width:thin;scrollbar-color:#c7b4a9 transparent}
+.home-card-scroll[data-home-scroll$=":events"]{max-height:calc(var(--home-row-height)*4)}
 .home-card-scroll>.event-row,.home-card-scroll>.task-row{height:var(--home-row-height);min-height:var(--home-row-height);padding-top:8px;padding-bottom:8px;scroll-snap-align:start}
 .home-card-scroll .name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.35}
 .home-card-scroll .meta{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
