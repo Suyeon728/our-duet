@@ -203,3 +203,10 @@
 .ledger-tx-scroll::-webkit-scrollbar-thumb{background:#c5afa4;border:1px solid var(--paper);border-radius:12px}
 .ledger-tx-scroll:focus-visible{outline:2px solid var(--rose);outline-offset:3px;border-radius:8px}
 @media(max-width:760px){.ledger-tx-scroll{max-height:clamp(250px,48vh,400px);max-height:clamp(250px,48dvh,400px);padding-right:4px}}
+
+/* Keep every home list available without lengthening the dashboard. */
+.home-card-scroll{max-height:clamp(240px,43vh,340px);overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:#c5afa4 transparent;padding-right:6px;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
+.home-card-scroll::-webkit-scrollbar{width:7px}
+.home-card-scroll::-webkit-scrollbar-thumb{background:#c5afa4;border:1px solid var(--paper);border-radius:12px}
+.home-card-scroll:focus-visible{outline:2px solid var(--rose);outline-offset:3px;border-radius:8px}
+@media(max-width:760px){.home-card-scroll{max-height:clamp(230px,43vh,320px);max-height:clamp(230px,43dvh,320px);padding-right:4px;overscroll-behavior-y:auto}}
