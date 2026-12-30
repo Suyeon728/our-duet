@@ -271,3 +271,10 @@
  .trip-item-actions .text-btn{padding:7px 2px;min-height:32px;font-size:11px}
  .trip-day-title{gap:6px}
 }
+
+/* Leave breathing room above desktop navigation without bringing back the brand. */
+@media(min-width:761px){
+ .sidebar{overflow-y:auto;scrollbar-width:thin}
+ .sidebar .side-nav{margin-top:clamp(24px,calc(100vh - 620px),92px);flex-shrink:0}
+ .sidebar .side-foot{flex-shrink:0}
+}
