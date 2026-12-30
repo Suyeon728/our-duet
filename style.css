@@ -185,17 +185,17 @@
  .date-delete{font-size:11px;padding:6px 5px;width:100%;min-height:32px}
 }
 
-/* Home card actions sit beside each card's existing view link. */
+/* Match the home add action to the existing understated text links. */
 .home-panel-head{gap:8px;flex-wrap:wrap}
 .home-panel-head h2{min-width:0;white-space:normal}
-.home-panel-actions{display:flex;align-items:center;justify-content:flex-end;gap:5px;margin-left:auto;flex:none}
-.home-panel-actions .text-btn{white-space:nowrap;padding:5px 0 5px 5px}
-.home-panel-add{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-height:32px;padding:5px 8px;white-space:nowrap;border:1px solid #e7d5cd;border-radius:9px;background:#f8efea;color:var(--rose-dark);font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation}
-.home-panel-add .icon{width:14px;height:14px}
-.home-panel-add:hover{background:#f1e2da}
-.home-panel-add:focus-visible{outline:2px solid var(--rose);outline-offset:2px}
-@media(max-width:760px){.home-panel-head{gap:6px}.home-panel-actions{gap:4px}.home-panel-add{min-height:34px;padding:6px 7px}.home-panel-actions .text-btn{font-size:11px}}
-
+.home-panel-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-left:auto;flex:none}
+.home-panel-actions .text-btn,.home-panel-add{white-space:nowrap;min-height:34px;padding:6px 0;font-size:12px;font-weight:700;color:var(--rose-dark);line-height:1.4;touch-action:manipulation}
+.home-panel-add{display:inline-flex;align-items:center;justify-content:center;gap:3px;border:0;border-radius:0;background:none;cursor:pointer}
+.home-panel-add .icon{width:12px;height:12px}
+.home-panel-add:hover,.home-panel-actions .text-btn:hover{color:var(--rose);text-decoration:underline;text-underline-offset:3px;background:none}
+.home-panel-add:focus-visible{outline:2px solid var(--rose);outline-offset:3px;border-radius:4px}
+@media(max-width:760px){.home-panel-head{gap:6px}.home-panel-actions{gap:9px}.home-panel-actions .text-btn,.home-panel-add{min-height:40px;font-size:11px}}
+ 
 /* Keep transaction history inside a bounded, independently scrollable card. */
 .ledger-grid{align-items:start}
 .ledger-tx-scroll{max-height:clamp(280px,50vh,460px);overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:#c5afa4 transparent;padding-right:7px;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}
