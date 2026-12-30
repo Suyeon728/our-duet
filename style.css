@@ -89,3 +89,98 @@
 /* Exercise log is a private subsection of My Tasks. */
 .personal-tabs{display:flex;border-bottom:1px solid var(--line);gap:18px;margin:0 0 17px}.personal-tab{font-weight:650;color:var(--muted);padding:12px 3px;border-bottom:2px solid transparent}.personal-tab.active{color:var(--rose-dark);border-bottom-color:var(--rose)}.workout-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 15px}.workout-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px}.workout-summary .panel{padding:15px;min-width:0}.workout-summary strong{font-size:23px;line-height:1.4;font-weight:720;overflow-wrap:anywhere;letter-spacing:-.5px}.workout-summary p{margin:0 0 5px}.workout-days{display:grid;gap:14px}.workout-day .section-head{margin-bottom:5px}.workout-row{display:flex;align-items:flex-start;gap:11px;border-bottom:1px solid var(--line);padding:13px 0;min-width:0}.workout-row:last-child{border-bottom:0;padding-bottom:2px}.workout-symbol{display:flex;align-items:center;justify-content:center;flex:none;width:31px;height:31px;background:var(--green-soft);color:var(--green);border-radius:9px}.workout-content{flex:1;min-width:0}.workout-content strong{font-size:14px;overflow-wrap:anywhere}.workout-metrics{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}.workout-metrics:empty{display:none}.workout-metrics span{padding:3px 7px;background:#f3eee7;border-radius:6px;font-size:12px;color:var(--ink);font-variant-numeric:tabular-nums}.workout-note{font-size:12px;color:var(--muted);margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.workout-jump{margin-bottom:10px}.workout-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:400px){.workout-summary{gap:7px}.workout-summary .panel{padding:12px 9px}.workout-summary strong{font-size:19px}.workout-summary .small{font-size:11px}.workout-toolbar .month-control{gap:5px}}
+
+/* Inline task entry keeps the established paper-and-rose palette. */
+.quick-task-form{display:flex;align-items:flex-start;gap:10px;padding:4px 0 15px;border-bottom:1px solid var(--line);margin-bottom:11px}
+.quick-task-plus{display:grid;place-items:center;color:var(--rose);border-radius:8px;background:#f4e8e4;width:28px;height:28px;margin-top:8px;flex:none}
+.quick-task-entry{flex:1;min-width:0}
+.quick-task-entry textarea{display:block;resize:none;overflow-y:auto;width:100%;min-height:36px;max-height:180px;line-height:1.45;background:transparent;border:1px solid transparent;border-radius:8px;color:var(--ink);padding:8px 10px;font:inherit;font-size:16px;box-sizing:border-box}
+.quick-task-entry textarea:hover{background:#faf7f3}
+.quick-task-entry textarea:focus,.inline-task-input:focus{outline:none;border-color:var(--rose);background:#fffdfa}
+.quick-task-help{display:block;color:var(--muted);font-size:11px;padding:3px 10px 0}
+.quick-task-add{margin-top:3px;flex:none;min-height:38px}
+.task-check{cursor:default}
+.task-check input[type=checkbox]{cursor:pointer}
+.task-content{flex:1}
+.inline-task-title{cursor:text;border-radius:4px;min-width:0;overflow-wrap:anywhere}
+.inline-task-title:hover{background:#f7eeea}
+.inline-task-title:focus-visible{outline:1px solid var(--rose);outline-offset:3px}
+.inline-task-edit{display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0}
+.inline-task-input{width:100%;flex:1 1 140px;min-width:0;border:1px solid var(--line);border-radius:7px;background:#fffdfa;min-height:34px;padding:6px 8px;font:inherit;font-size:16px;color:var(--ink)}
+.inline-task-save,.inline-task-cancel{border:0;background:transparent;color:var(--rose-dark);font-size:12px;font-weight:700;padding:6px 5px;cursor:pointer}
+.inline-task-cancel{color:var(--muted)}
+@media(max-width:760px){.quick-task-form{gap:6px}.quick-task-plus{width:23px;height:23px}.quick-task-entry textarea{padding-left:6px}.quick-task-help{padding-left:6px}.quick-task-add{padding:8px 10px}.inline-task-edit{gap:2px}.inline-task-title{font-size:14px}}
+
+/* Daily workout chart: same warm paper surfaces, no external chart dependency. */
+.workout-graph{margin-top:18px;min-width:0}
+.workout-graph-head{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:22px}
+.workout-graph-head h2{margin:0 0 5px;font-size:18px}
+.workout-graph-head p{margin:0}
+.workout-graph-switch{display:flex;gap:5px;flex-wrap:wrap}
+.workout-graph-switch .seg{padding:7px 11px;font-size:12px;white-space:nowrap}
+.workout-graph-plot{--plot-height:146px;display:flex;gap:7px;align-items:flex-start;min-width:0}
+.workout-graph-axis{height:var(--plot-height);position:relative;flex:none;min-width:19px;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;color:var(--muted);font-variant-numeric:tabular-nums;font-size:10px;transform:translateY(-6px);padding-bottom:0;white-space:nowrap}
+.workout-graph-axis span{line-height:12px;position:absolute;right:0}
+.workout-graph-axis span:nth-child(1){top:0}
+.workout-graph-axis span:nth-child(2){top:25%}
+.workout-graph-axis span:nth-child(3){top:50%}
+.workout-graph-axis span:nth-child(4){top:75%}
+.workout-graph-axis span:nth-child(5){top:100%}
+.workout-graph-scroll{flex:1;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;padding:0 0 8px;scrollbar-width:thin;scrollbar-color:#d5b7ad transparent;-webkit-overflow-scrolling:touch}
+.workout-graph-days{position:relative;display:grid;grid-template-columns:repeat(var(--workout-days),minmax(22px,1fr));min-width:calc(var(--workout-days) * 22px);gap:0}
+.workout-graph-days:before{content:"";position:absolute;inset:0 0 auto;height:var(--plot-height);pointer-events:none;background:repeating-linear-gradient(to bottom,var(--line) 0px,var(--line) 1px,transparent 1px,transparent 25%);border-bottom:1px solid var(--line);box-sizing:border-box}
+.workout-graph-day{display:flex;flex-direction:column;align-items:center;gap:4px;position:relative;z-index:1;padding:0 2px;border:0;border-radius:5px;background:transparent;color:var(--muted);cursor:pointer;min-width:0;box-shadow:none;touch-action:manipulation}
+.workout-graph-track{position:relative;display:block;width:100%;height:var(--plot-height);border-radius:4px 4px 0 0}
+.workout-graph-bar{position:absolute;display:block;bottom:0;left:12%;right:12%;height:var(--bar-height);border-radius:4px 4px 0 0;background:#cba49d}
+.workout-graph-day.selected .workout-graph-bar{background:var(--rose)}
+.workout-graph-day.selected .workout-graph-track{background:#a65b5612}
+.workout-graph-day:hover .workout-graph-track{background:#a65b5612}
+.workout-graph-bar.no-metric{height:4px;background:#cfb9a9;border-radius:4px}
+.workout-graph-day.future{opacity:.38;cursor:default}
+.workout-graph-value{position:absolute;bottom:calc(var(--bar-height) + 3px);left:50%;transform:translateX(-50%);font-size:9px;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums;visibility:hidden;color:var(--rose-dark);font-weight:700}
+.workout-graph-day.selected .workout-graph-value,.workout-graph-day:hover .workout-graph-value,.workout-graph-day:focus-visible .workout-graph-value{visibility:visible}
+.workout-graph-x{font-size:10px;line-height:21px;min-width:19px;text-align:center;border-radius:7px;font-variant-numeric:tabular-nums}
+.workout-graph-day.today .workout-graph-x{font-weight:700;color:var(--rose-dark)}
+.workout-graph-day.selected .workout-graph-x{background:var(--rose);color:#fff}
+.workout-graph-empty{margin:8px 0 0}
+.workout-graph-detail{border-top:1px solid var(--line);padding-top:15px;margin-top:15px}
+.workout-graph-detail h3{font-size:14px;margin:0}
+.workout-graph-detail .section-head{gap:8px;margin-bottom:5px}
+.workout-graph-detail .section-head .small{white-space:nowrap}
+@media(max-width:760px){.workout-graph{padding:14px 12px}.workout-graph-head{gap:10px;margin-bottom:18px}.workout-graph-plot{--plot-height:122px;gap:4px}.workout-graph-days{grid-template-columns:repeat(var(--workout-days),minmax(27px,1fr));min-width:calc(var(--workout-days) * 27px)}.workout-graph-switch .seg{padding:7px 9px}.workout-graph-head h2{font-size:16px}.workout-graph-detail .section-head .small{font-size:11px}}
+/* Reserve space above the plotting area for the selected bar's value. */
+.workout-graph-scroll{padding-top:13px}
+.workout-graph-axis{transform:translateY(7px)}
+
+/* Round, accessible checklist controls with a generous tap area. */
+.task-check{gap:8px}
+.task-toggle{--task-toggle-color:var(--rose);position:relative;display:grid;place-items:center;flex:none;width:38px;height:38px;cursor:pointer;touch-action:manipulation}
+.task-toggle.shared{--task-toggle-color:#789782}
+.task-check .task-toggle input[type=checkbox]{position:absolute;inset:0;display:block;appearance:none;-webkit-appearance:none;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:2}
+.task-toggle-mark{width:24px;height:24px;border:1.5px solid #d5c8c0;background:#fffdfa;border-radius:50%;display:grid;place-items:center;box-sizing:border-box;transition:background .16s,border-color .16s,box-shadow .16s;position:relative;pointer-events:none}
+.task-toggle-mark:after{content:"";position:absolute;left:7px;top:3px;width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg) scale(.7);opacity:0;transition:transform .16s,opacity .16s}
+.task-toggle input:checked+.task-toggle-mark{background:var(--task-toggle-color);border-color:var(--task-toggle-color)}
+.task-toggle input:checked+.task-toggle-mark:after{transform:rotate(45deg) scale(1);opacity:1}
+.task-toggle input:focus-visible+.task-toggle-mark{outline:2px solid var(--task-toggle-color);outline-offset:3px}
+.task-toggle input:disabled+.task-toggle-mark{opacity:.5}
+@media(hover:hover){.task-toggle:hover .task-toggle-mark{border-color:var(--task-toggle-color);box-shadow:0 0 0 3px #cba49d26}}
+/* Date list actions are visible without entering the edit modal. */
+.date-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:15px}
+.date-toolbar .segments{margin:0}
+.date-add{white-space:nowrap;flex:none}
+.date-list-head,.date-list-row{grid-template-columns:78px minmax(90px,1.1fr) minmax(90px,1fr) minmax(95px,1.25fr) 34px 83px;gap:8px}
+.date-actions{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:0}
+.date-actions .date-edit{width:30px;flex:none}
+.date-delete{border:1px solid #e6cfca;background:#f8efeb;color:var(--rose-dark);font-weight:650;white-space:nowrap;font-size:11px;padding:6px 8px;border-radius:8px;min-height:30px;cursor:pointer;touch-action:manipulation}
+.date-delete:hover{background:#f2e1dc}
+@media(max-width:760px){
+ .task-toggle{width:36px;height:40px}
+ .date-toolbar{gap:8px;margin-bottom:12px}
+ .date-toolbar .segments{flex:1;min-width:0}
+ .date-toolbar .seg{font-size:12px;padding:7px 9px}
+ .date-add{font-size:12px;padding:8px 10px;min-height:39px}
+ .date-list-row{grid-template-columns:52px minmax(0,1fr) 24px 42px;gap:5px 6px}
+ .date-actions{grid-column:4;grid-row:1/4;flex-direction:column;align-items:center;gap:4px}
+ .date-actions .date-edit{grid-column:auto;grid-row:auto;width:34px;height:33px}
+ .date-delete{font-size:11px;padding:6px 5px;width:100%;min-height:32px}
+}
