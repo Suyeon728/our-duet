@@ -47,3 +47,34 @@
 .cell-label.completed{text-decoration:line-through;opacity:.7}
 .day-add-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
 .task-panel.both{grid-column:auto}
+/* v2.2: separate tasks and compact date list */
+.task-page-controls{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.task-date-group+.task-date-group{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.task-date-group .group-label{margin:4px 0 5px;font-size:12px}
+.fixed-scope{border:1px solid var(--line);background:var(--bg);padding:12px;border-radius:10px;font-weight:650;color:var(--muted);font-size:13px}
+.date-list{padding:8px 17px;min-width:0}
+.date-list-head,.date-list-row{display:grid;grid-template-columns:78px minmax(100px,1.1fr) minmax(110px,1fr) minmax(120px,1.35fr) 34px 34px;gap:10px;align-items:center}
+.date-list-head{padding:10px 0;color:var(--muted);font-size:11px;font-weight:700;border-bottom:1px solid var(--line)}
+.date-list-row{padding:12px 0;border-bottom:1px solid var(--line);font-size:13px;min-width:0}
+.date-list-row:last-child{border-bottom:0}
+.date-place{font-weight:720;min-width:0;overflow-wrap:anywhere}
+.date-address,.date-notes{font-size:12px;color:var(--muted);min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.date-visit{display:grid;place-items:center}
+.date-visit input{width:18px;height:18px;accent-color:var(--green);cursor:pointer}
+.date-list-row.visited .date-place{color:var(--muted)}
+.date-place .date-link{display:block;font-size:10px;margin-top:3px}
+@media(max-width:760px){
+ .mobile-nav{grid-template-columns:repeat(6,minmax(0,1fr));padding-left:2px;padding-right:2px}
+ .mobile-nav .nav-btn{font-size:9px;gap:4px;white-space:nowrap}
+ .mobile-nav .nav-btn .icon{width:21px;height:21px}
+ .date-list{padding:6px 12px}
+ .date-list-head{display:none}
+ .date-list-row{grid-template-columns:56px minmax(0,1fr) 24px 30px;gap:5px 7px;align-items:center;padding:12px 0}
+ .date-cat{grid-column:1;grid-row:1}
+ .date-place{grid-column:2;grid-row:1;font-size:14px}
+ .date-address{grid-column:2;grid-row:2}
+ .date-notes{grid-column:2;grid-row:3}
+ .date-visit{grid-column:3;grid-row:1/4}
+ .date-edit{grid-column:4;grid-row:1/4;width:30px}
+ .date-address:empty,.date-notes:empty{display:none}
+}
