@@ -278,3 +278,16 @@
  .sidebar .side-nav{margin-top:clamp(24px,calc(100vh - 620px),92px);flex-shrink:0}
  .sidebar .side-foot{flex-shrink:0}
 }
+
+/* Day-by-day home schedule, with the four-row preview retained. */
+.home-date-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 0 11px;margin-bottom:3px;border-bottom:1px solid var(--line)}
+.home-date-nav .arrow{width:31px;height:31px;border-radius:9px;flex:none;font-size:19px}
+.home-date-label{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px;text-align:center}
+.home-date-label strong{font-size:13px;font-weight:750;color:var(--ink);letter-spacing:-.3px}
+.home-today-label,.home-today-btn{color:var(--rose-dark);font-size:11px;font-weight:700;white-space:nowrap}
+.home-today-label{padding:3px 6px;border-radius:6px;background:var(--rose-soft)}
+.home-today-btn{padding:3px 5px}
+@media(max-width:760px){
+ .home-date-nav{gap:7px}
+ .home-date-nav .arrow{width:34px;height:34px}
+}
