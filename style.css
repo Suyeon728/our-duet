@@ -291,3 +291,14 @@
  .home-date-nav{gap:7px}
  .home-date-nav .arrow{width:34px;height:34px}
 }
+
+/* One-time Google migration */
+.import-explain{line-height:1.65;margin-bottom:14px}
+.import-calendars{border:1px solid var(--line);border-radius:12px;max-height:240px;overflow-y:auto;margin-bottom:16px;padding:0 12px;overscroll-behavior:contain}
+.import-calendar-option{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.import-calendar-option:last-child{border-bottom:0}
+.import-calendar-option input{accent-color:var(--rose);width:18px;height:18px;flex:none}
+.import-calendar-option span{min-width:0;overflow-wrap:anywhere}
+.import-calendar-option strong{display:block;font-size:13px;font-weight:650}
+.import-calendar-option small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
+.import-status{margin-top:12px;line-height:1.6;color:var(--green);overflow-wrap:anywhere}
