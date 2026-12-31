@@ -367,3 +367,11 @@ html.widget-mode{--rose:#587365;--rose-dark:#496352;--rose-soft:#e6eee8;--bg:#f5
  .week-more{padding:0 2px;font-size:9px}
  .birthday-row{gap:8px}.birthday-icon{width:34px;height:34px}.birthday-next{font-size:11px}
 }
+
+/* Fast-start view placeholder: never show false zero balances or empty tasks while loading. */
+.scope-loading{min-height:190px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;margin-top:12px}
+.scope-loading h2{font-size:18px;margin:0}
+.scope-spinner{width:23px;height:23px;border:2px solid #e7dcd6;border-top-color:#a65c60;border-radius:50%;animation:scope-spin .8s linear infinite}
+.scope-spinner.hidden{display:none}
+@keyframes scope-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.scope-spinner{animation:none}}

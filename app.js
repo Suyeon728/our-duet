@@ -4,21 +4,14 @@ const cloud=Boolean(C.supabaseUrl&&C.supabasePublishableKey), demoKey='duet-demo
 const widgetMode=new URLSearchParams(window.location?.search||'').get('widget')==='tasks';
 let widgetScope='today';
 if(widgetMode)document.documentElement?.classList.add('widget-mode');
-const GOOGLE_SCOPES=[
-  'https://www.googleapis.com/auth/calendar.events',
-  'https://www.googleapis.com/auth/calendar.calendarlist.readonly'
-];
 const names={wife:'아내',husband:'남편',...(C.names||{})};
-let db=null, user=null, role='wife', records=[], view=widgetMode?'mytasks':'home', selected=today(), month=selected.slice(0,7), ledgerMonth=month, txFilter='all', modal=null, toastTimer, syncTimer, googleClient=null, googleToken=null, googleExpiry=0, ready=false, channel=null, syncLabel='연결 중', authRun=0, pullRun=0;
-let recoveryMode=false,googleAuthOwner=null,googleAuthGeneration=0,sessionRetryTimer=null,retryingSession=false;
-const GOOGLE_TAB_KEY='duet-google-tab-v1';
-// Remove any token left by older versions. Imports retain their token only in memory.
-function forgetGoogleTab(){try{sessionStorage.removeItem(GOOGLE_TAB_KEY)}catch{}}
-
+let db=null, user=null, role='wife', records=[], view=widgetMode?'mytasks':'home', selected=today(), month=selected.slice(0,7), ledgerMonth=month, txFilter='all', modal=null, toastTimer, syncTimer, ready=false, channel=null, syncLabel='연결 중', authRun=0, pullRun=0;
+let recoveryMode=false,sessionRetryTimer=null,retryingSession=false;
+function clearOldToken(){try{sessionStorage.removeItem('duet-google-tab-v1')}catch{}}
 let taskStatuses={mytasks:'open',sharedtasks:'open'},dateStatus='wish',personalMode='tasks',workoutMonth=today().slice(0,7);
 let workoutChartDate='',selectedTripId='',homeDay='';
-let googleImportBusy=false,googleImportOpening=false,realtimePullTimer=null;
-function schedulePull(){if(googleImportBusy||realtimePullTimer!==null)return;realtimePullTimer=setTimeout(()=>{realtimePullTimer=null;if(!googleImportBusy)void pull()},700)}
+let realtimePullTimer=null;
+function schedulePull(){if(realtimePullTimer!==null)return;realtimePullTimer=setTimeout(()=>{realtimePullTimer=null;void pull(true)},650)}
 let quickTaskDrafts={mytasks:'',sharedtasks:''},quickTaskPending=new Set(),inlineTaskEdit=null,taskRefreshDeferred=false;
 function resetTaskInputs(){quickTaskDrafts={mytasks:'',sharedtasks:''};quickTaskPending=new Set();inlineTaskEdit=null;taskRefreshDeferred=false}
 function taskPageKey(){return view==='sharedtasks'?'sharedtasks':view==='mytasks'&&personalMode==='tasks'?'mytasks':null}
@@ -45,24 +38,102 @@ function rid(id){return records.find(x=>x.id===id)}
 function isMine(r){return !cloud||r.created_by===user?.id}
 function displayRole(r){return isMine(r)?'나':names[role==='wife'?'husband':'wife']}
 function label(r){return r.visibility==='private'?'나만 보기':r.kind==='birthday'?'생일':r.kind==='event'?'공동':r.data.person==='self'?displayRole(r):'함께'}
-function cls(r){return r.source==='birthday'?'birthday':r.source==='google'?(r.visibility==='shared'?'shared':'google'):r.visibility==='private'?'private':'shared'}
+function cls(r){return r.source==='birthday'?'birthday':r.visibility==='private'?'private':'shared'}
 function homeScheduleDate(){return homeDay||today()}
 function homeDateSet(date){homeDay=date===today()?'':date}
 function moveHomeDate(step){homeDateSet(step===0?today():plusDays(homeScheduleDate(),step));render()}
 function setTab(v){if(widgetMode)return;if(v==='calendar'&&view==='home'){selected=homeScheduleDate();month=selected.slice(0,7)}view=v;if(v==='home')homeDay='';if(v==='travel')selectedTripId='';if(v==='mytasks')personalMode='tasks';render();window.scrollTo(0,0)}
 function demoLoad(){try{let saved=localStorage.getItem(demoKey);if(saved){records=JSON.parse(saved);return}}catch{}records=[];persistDemo()}
 function persistDemo(){try{localStorage.setItem(demoKey,JSON.stringify(records))}catch(e){toast('이 브라우저에 저장 공간이 부족함')}}
-async function pull(){if(!db||!user||!ready)return;const p=++pullRun, u=user.id;try{let all=[],from=0;for(;;){let {data,error}=await db.from('duet_records').select('*').order('created_at',{ascending:true}).order('id',{ascending:true}).range(from,from+499);if(error)throw error;all.push(...data);if(data.length<500)break;from+=500}if(p!==pullRun||user?.id!==u)return;records=all;syncLabel='공유 중';backgroundRender()}catch(e){if(p!==pullRun||user?.id!==u)return;syncLabel='동기화 오류';console.warn(e.message);backgroundRender();}}
+// Query only records required for the active view. Imported event IDs and payloads stay unchanged.
+const cacheKey='duet-view-cache-v49:'+String(C.supabaseUrl||'');
+const CACHE_TTL=12*60*60*1000, CACHE_LIMIT=6, CACHE_BUDGET=1200000;
+let activeScope='',loadedScope=false,inflight=null,lastPull=0,snapshots={};
+function clearSnapshots(){snapshots={};try{localStorage.removeItem(cacheKey)}catch{}}
+function resetScopes(){activeScope='';loadedScope=false;inflight=null;lastPull=0;snapshots={};pullRun++}
+function restoreSnapshots(){
+ snapshots={};try{let c=JSON.parse(localStorage.getItem(cacheKey)||'null');if(c?.owner===user?.id&&c.role===role&&c.scopes&&typeof c.scopes==='object')snapshots=c.scopes;else clearSnapshots()}catch{clearSnapshots()}
+}
+function remember(scope,rows){
+ if(!user)return;
+ try{
+  snapshots[scope]={time:Date.now(),rows};
+  const keep=Object.entries(snapshots).filter(([,v])=>Date.now()-v.time<CACHE_TTL).sort((a,b)=>b[1].time-a[1].time).slice(0,CACHE_LIMIT);
+  snapshots={};let size=0;for(const [k,v] of keep){let n=JSON.stringify(v).length;if(size+n>CACHE_BUDGET)continue;snapshots[k]=v;size+=n}
+  localStorage.setItem(cacheKey,JSON.stringify({owner:user.id,role,scopes:snapshots}))
+ }catch{}
+}
+function visibleRecord(r){return r&&r.data&& (r.visibility==='shared'||(r.visibility==='private'&&r.created_by===user?.id))}
+function planForView(){
+ const memo=(mode,visibility='shared')=>'and(kind.eq.memo,visibility.eq.'+visibility+',data->>mode.eq.'+mode+')';
+ const myTask=memo('task','private'), joint=memo('task'), birthday=memo('birthday'), anniversary='id.eq.duet-anniversary';
+ const privateEvents='and(kind.eq.event,visibility.eq.private,or(data->>mode.is.null,data->>mode.neq.workout))';
+ const oldMemo='and(kind.eq.memo,visibility.eq.shared,or(data->>mode.is.null,data->>mode.not.in.(task,datewish,anniversary,google_shared,trip,birthday)))';
+ const monthEnd=m=>plusDays(shiftMonth(m,1)+'-01',-1);
+ const ledger=m=>['and(kind.eq.transaction,visibility.eq.shared,data->>date.lte.'+monthEnd(m)+',or(data->>date.gte.'+m+'-01,data->>repeat.eq.true))','id.eq.budget-'+m];
+ const calendar=(start,end)=>'and(kind.eq.event,visibility.eq.shared,data->>date.lte.'+end+',or(data->>date.gte.'+start+',data->>endDate.gte.'+start+',data->>repeat.in.(daily,weekly,monthly,yearly)))';
+ let key=view, filters=[];
+ if(widgetMode){key='widget';filters=[myTask,privateEvents]}
+ else if(view==='home'){let m=homeScheduleDate().slice(0,7),lm=today().slice(0,7);key='home:'+m+':'+lm;filters=[myTask,joint,privateEvents,birthday,anniversary,calendar(m+'-01',monthEnd(m)),...ledger(lm)]}
+ else if(view==='calendar'){let start=plusDays(month+'-01',-parse(month+'-01').getDay());key='calendar:'+month;filters=[calendar(start,plusDays(start,41)),birthday]}
+ else if(view==='ledger'){key='ledger:'+ledgerMonth;filters=ledger(ledgerMonth)}
+ else if(view==='mytasks'&&personalMode==='workouts'){key='workouts';filters=['and(kind.eq.event,visibility.eq.private,data->>mode.eq.workout)']}
+ else if(view==='mytasks')filters=[myTask,privateEvents];
+ else if(view==='sharedtasks')filters=[joint,oldMemo];
+ else if(view==='legacy')filters=[oldMemo];
+ else if(view==='dates')filters=[memo('datewish')];
+ else if(view==='travel')filters=[memo('trip')];
+ else if(view==='birthdays')filters=[birthday];
+ else filters=[anniversary];
+ return {key,filter:filters.join(',')};
+}
+function activateScope(plan){
+ if(activeScope===plan.key)return;
+ activeScope=plan.key;loadedScope=false;inflight=null;pullRun++;lastPull=0;records=[];
+ const cached=snapshots[plan.key];
+ if(cached&&Array.isArray(cached.rows)&&Date.now()-cached.time<CACHE_TTL){
+  records=cached.rows.filter(visibleRecord);loadedScope=true;syncLabel='최신 기록 확인 중';
+ }else syncLabel='불러오는 중';
+}
+function pull(force=false){
+ if(!db||!user||!ready)return Promise.resolve(false);
+ const plan=planForView();
+ if(activeScope!==plan.key)activateScope(plan);
+ if(!force&&inflight?.key===plan.key)return inflight.promise;
+ const p=++pullRun,u=user.id;
+ const current=()=>p===pullRun&&ready&&user?.id===u&&activeScope===plan.key&&planForView().key===plan.key;
+ const promise=(async()=>{
+  try{
+   let all=[],from=0;
+   for(;;){
+    let q=db.from('duet_records').select('*').or(plan.filter).order('created_at',{ascending:true}).order('id',{ascending:true}).range(from,from+499);
+    let {data,error}=await q;if(error)throw error;
+    if(!current())return false;
+    all.push(...data);if(data.length<500)break;from+=500;
+   }
+   if(!current())return false;
+   records=all.filter(visibleRecord);loadedScope=true;lastPull=Date.now();syncLabel='공유 중';remember(plan.key,records);backgroundRender();return true;
+  }catch(e){if(current()){syncLabel='동기화 오류';console.warn(e.message);backgroundRender()}return false}
+  finally{if(inflight?.p===p)inflight=null}
+ })();
+ inflight={p,key:plan.key,promise};return promise;
+}
+function afterMutation(){clearSnapshots();void pull(true)}
+function refreshVisible(){if(ready&&cloud&&!document.hidden&&Date.now()-lastPull>8000)void pull()}
+function viewLoading(){
+ let err=syncLabel==='동기화 오류';
+ return '<section class="panel scope-loading" role="status"><span class="scope-spinner'+(err?' hidden':'')+'"></span><h2>'+ (err?'연결을 확인해 주세요':'불러오는 중…')+'</h2><p class="small">'+(err?'저장된 기록은 서버에 그대로 있습니다.':'필요한 기록을 불러오고 있어요.')+'</p>'+(err?'<button class="button secondary" data-act="refresh">다시 시도</button>':'')+'</section>';
+}
 async function saveRecord(r){if(!cloud){let i=records.findIndex(x=>x.id===r.id);if(i<0)records.push({...r,created_by:'demo',created_at:new Date().toISOString()});else records[i]={...records[i],...r};persistDemo();return}
 if(!user||!ready)throw Error('로그인이 필요합니다.');
-let existing=records.find(x=>x.id===r.id), values={kind:r.kind,visibility:r.visibility||'shared',data:r.data};
+const savingOwner=user.id;let existing=records.find(x=>x.id===r.id), values={kind:r.kind,visibility:r.visibility||'shared',data:r.data};
 let result;
 if(existing)result=await db.from('duet_records').update(values).eq('id',r.id).select().single();
 else result=await db.from('duet_records').insert({id:r.id,...values}).select().single();
-if(result.error&&(r.kind==='budget'||r.id==='duet-anniversary'||r.id==='duet-google-shared')&&!existing&&result.error.code==='23505')result=await db.from('duet_records').update(values).eq('id',r.id).select().single();
-if(result.error)throw result.error;let i=records.findIndex(x=>x.id===r.id);if(i<0)records.push(result.data);else records[i]=result.data;void pull()}
-async function deleteRecord(r){if(!cloud){records=records.filter(x=>x.id!==r.id);persistDemo();return}let {data,error}=await db.from('duet_records').delete().eq('id',r.id).select('id');if(error)throw error;if(!data?.length)throw Error('삭제할 권한이 없거나 이미 삭제된 항목입니다.');records=records.filter(x=>x.id!==r.id);void pull()}
-function script(url){return new Promise((resolve,reject)=>{let s=document.createElement('script');s.src=url;s.async=true;s.onload=resolve;s.onerror=()=>reject(Error('외부 서비스를 불러오지 못했습니다.'));document.head.appendChild(s)})}
+if(result.error&&(r.kind==='budget'||r.id==='duet-anniversary')&&!existing&&result.error.code==='23505')result=await db.from('duet_records').update(values).eq('id',r.id).select().single();
+if(result.error)throw result.error;if(!ready||user?.id!==savingOwner)return;let i=records.findIndex(x=>x.id===r.id);if(i<0)records.push(result.data);else records[i]=result.data;afterMutation()}
+async function deleteRecord(r){if(!cloud){records=records.filter(x=>x.id!==r.id);persistDemo();return}const deletingOwner=user?.id;let {data,error}=await db.from('duet_records').delete().eq('id',r.id).select('id');if(error)throw error;if(!data?.length)throw Error('삭제할 권한이 없거나 이미 삭제된 항목입니다.');if(!ready||user?.id!==deletingOwner)return;records=records.filter(x=>x.id!==r.id);afterMutation()}
+function script(url){return new Promise((resolve,reject)=>{let s=document.createElement('script');s.src=url;s.crossOrigin='anonymous';s.async=true;s.onload=resolve;s.onerror=()=>reject(Error('외부 서비스를 불러오지 못했습니다.'));document.head.appendChild(s)})}
 function brand(){return '<div class="brand"><div class="brand-mark"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4m8-4v4M4 10h16m-12 5 3 3 5-5"/></svg></span></div><div><strong>Work Scheduler</strong></div></div>'}
 function authScreen(message=''){clearTimeout(sessionRetryTimer);sessionRetryTimer=null;AP.innerHTML='<div class="auth-wrap"><div class="panel auth-card">'+brand()+'<h1>로그인</h1><p class="small">등록된 계정으로 로그인해 주세요.</p><form id="auth-form"><div class="field"><label for="email">이메일</label><input id="email" name="email" type="email" autocomplete="username" required placeholder="name@example.com"></div><div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" required></div><p class="error" id="auth-error">'+esc(message)+'</p><button class="button full" type="submit">로그인</button><button class="text-btn" style="display:block;margin:16px auto 0" type="button" id="forgot-password">비밀번호를 잊으셨나요?</button></form></div></div>';document.querySelector('#forgot-password').onclick=()=>forgotPassword(document.querySelector('#email').value);document.querySelector('#auth-form').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button');b.disabled=true;try{const {data,error}=await db.auth.signInWithPassword({email:f.email.value.trim(),password:f.password.value});if(error)throw error;await applySession(data.session)}catch(e){const err=document.querySelector('#auth-error');if(err)err.textContent=e.message||'로그인 실패'}finally{b.disabled=false}}}
 function forgotPassword(email=''){
@@ -73,7 +144,7 @@ function forgotPassword(email=''){
 function validatePasswords(password,confirm){if(password.length<8)throw Error('비밀번호는 8자 이상 입력해 주세요.');if(password!==confirm)throw Error('새 비밀번호가 일치하지 않아요.');}
 function recoveryScreen(session){
  if(!session?.user){recoveryMode=false;authScreen('복구 링크가 만료되었어요. 새 링크를 요청해 주세요.');return}
- recoveryMode=true;clearTimeout(sessionRetryTimer);sessionRetryTimer=null;forgetGoogleTab();googleAuthOwner=null;ready=false;authRun++;clearInterval(syncTimer);clearTimeout(realtimePullTimer);realtimePullTimer=null;if(channel){db.removeChannel(channel);channel=null}records=[];user=null;googleToken=null;googleExpiry=0;modal=null;MR.innerHTML='';
+ recoveryMode=true;clearTimeout(sessionRetryTimer);sessionRetryTimer=null;clearOldToken();clearSnapshots();resetScopes();ready=false;authRun++;clearInterval(syncTimer);clearTimeout(realtimePullTimer);realtimePullTimer=null;if(channel){db.removeChannel(channel);channel=null}records=[];user=null;modal=null;MR.innerHTML='';
  AP.innerHTML='<div class="auth-wrap"><div class="panel auth-card">'+brand()+'<h1>새 비밀번호 설정</h1><p class="small">'+esc(session.user.email||'')+'</p><form id="recovery-form">'+field('새 비밀번호','password','password','','required minlength="8" autocomplete="new-password"')+field('새 비밀번호 확인','confirmation','password','','required minlength="8" autocomplete="new-password"')+'<p class="error" id="recovery-error" aria-live="polite"></p><button class="button full" type="submit">비밀번호 저장</button></form></div></div>';
  let f=AP.querySelector('#recovery-form'),b=f.querySelector('[type=submit]'),err=AP.querySelector('#recovery-error');f.onsubmit=async e=>{e.preventDefault();b.disabled=true;err.textContent='';try{let password=f.password.value;validatePasswords(password,f.confirmation.value);let current=await db.auth.getSession();if(current.data.session?.user?.id!==session.user.id)throw Error('복구 세션이 변경되었어요. 새 링크를 요청해 주세요.');let result=await db.auth.updateUser({password});if(result.error)throw result.error;let signed=await db.auth.signOut();recoveryMode=false;if(signed.error){let fresh=await db.auth.getSession();await applySession(fresh.data.session);toast('비밀번호가 변경되었어요. 설정에서 로그아웃해 주세요.')}else{await applySession(null);authScreen('비밀번호가 변경되었어요. 새 비밀번호로 로그인해 주세요.')}}catch(e){err.textContent=e.message||'비밀번호를 변경하지 못했어요.'}finally{b.disabled=false}};
 }
@@ -97,151 +168,31 @@ async function retrySavedSession(){
  catch(e){if(run===authRun&&!ready&&!recoveryMode)sessionRetryScreen()}
  finally{retryingSession=false}
 }
-async function applySession(s){if(s?.user?.id===user?.id&&ready)return;clearTimeout(sessionRetryTimer);sessionRetryTimer=null;let run=++authRun;resetTaskInputs();selectedTripId='';homeDay='';if(!s?.user||(user&&user.id!==s.user.id))forgetGoogleTab();googleAuthOwner=null;ready=false;clearInterval(syncTimer);clearTimeout(realtimePullTimer);realtimePullTimer=null;if(channel){db.removeChannel(channel);channel=null}googleToken=null;googleExpiry=0;forgetGoogleTab();modal=null;MR.innerHTML='';records=[];user=s?.user||null;if(!user){authScreen();return}let result;try{result=await db.from('duet_members').select('slot').eq('user_id',user.id).maybeSingle()}catch(e){result={error:e}}if(run!==authRun)return;const {data,error}=result||{};if(error){sessionRetryScreen();return}if(!data){forgetGoogleTab();await db.auth.signOut({scope:'local'});authScreen('허용된 계정이 아닙니다. 관리자에게 계정 등록을 요청하세요.');return}role=data.slot;taskStatuses={mytasks:'open',sharedtasks:'open'};personalMode='tasks';workoutMonth=today().slice(0,7);workoutChartDate='';ready=true;await pull();if(run!==authRun||!ready)return;forgetGoogleTab();channel=db.channel('duet-changes').on('postgres_changes',{event:'*',schema:'public',table:'duet_records'},schedulePull).subscribe();syncTimer=setInterval(()=>{if(!googleImportBusy)void pull()},20000);render()}
-async function init(){if(!cloud&&(C.supabaseUrl||C.supabasePublishableKey)){AP.innerHTML='<div class="auth-wrap"><div class="panel auth-card">'+brand()+'<h1>설정 확인</h1><p class="error">Supabase URL과 공개용 키를 모두 입력해 주세요.</p></div></div>';return}if(cloud){try{if(!/^https:\/\//.test(C.supabaseUrl)||String(C.supabasePublishableKey).startsWith('sb_secret_'))throw Error('설정값을 확인하세요. 공개용 키만 사용합니다.');await script('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js');const recoveryParams=new URLSearchParams(window.location.hash.slice(1)),recoveryToken=recoveryParams.get('type')==='recovery'?recoveryParams.get('access_token'):null;db=window.supabase.createClient(C.supabaseUrl,C.supabasePublishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});db.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){if(!recoveryMode)recoveryScreen(session);return}if(!recoveryMode&&(event==='SIGNED_OUT'||event==='SIGNED_IN'))setTimeout(()=>{if(!recoveryMode&&(session?.user?.id!==user?.id||!ready))void applySession(session)},0)});const {data,error:sessionError}=await db.auth.getSession();if(!recoveryMode){if(sessionError&&!recoveryToken)sessionRetryScreen();else if(recoveryToken&&data.session?.access_token===recoveryToken)recoveryScreen(data.session);else if(recoveryToken){authScreen('복구 링크가 만료되었어요. 새 링크를 요청해 주세요.')}else await applySession(data.session)}}catch(e){AP.innerHTML='<div class="auth-wrap"><div class="panel auth-card">'+brand()+'<h1>연결하지 못했어요</h1><p class="error">'+esc(e.message)+'</p><button class="button full" onclick="location.reload()">다시 시도</button></div></div>';return}}else{demoLoad();ready=true;render()}if(C.googleClientId&&!widgetMode){try{await script('https://accounts.google.com/gsi/client');googleClient=google.accounts.oauth2.initTokenClient({client_id:C.googleClientId,scope:GOOGLE_SCOPES.join(' '),callback:googleAuth,error_callback:()=>{googleAuthOwner=null;toast('Google 연결이 취소되었거나 실패했어요')}});if(!modal&&ready)render()}catch{console.warn('Google 가져오기 기능을 불러오지 못했어요')}}}
-function googleAuth(res){
- let owner=googleAuthOwner;googleAuthOwner=null;if(!ready||!user||owner!==user.id)return;
- if(res.error||!res.access_token||!google.accounts.oauth2.hasGrantedAllScopes(res,...GOOGLE_SCOPES)){
-   toast('캘린더 목록과 일정 조회 권한을 모두 허용해 주세요.');return;
- }
- googleToken=res.access_token;let ttl=Number(res.expires_in||3500);googleExpiry=Date.now()+(Number.isFinite(ttl)&&ttl>0?ttl:0)*1000;forgetGoogleTab();
- void openGoogleImport();
+async function applySession(s){
+ if(s?.user?.id===user?.id&&ready)return;
+ clearTimeout(sessionRetryTimer);sessionRetryTimer=null;const run=++authRun;
+ resetTaskInputs();selectedTripId='';homeDay='';clearOldToken();
+ if(!s?.user||(user&&user.id!==s.user.id))clearSnapshots();
+ ready=false;resetScopes();clearInterval(syncTimer);clearTimeout(realtimePullTimer);realtimePullTimer=null;
+ if(channel){db.removeChannel(channel);channel=null}
+ modal=null;MR.innerHTML='';records=[];user=s?.user||null;
+ if(!user){authScreen();return}
+ let result;try{result=await db.from('duet_members').select('slot').eq('user_id',user.id).maybeSingle()}catch(e){result={error:e}}
+ if(run!==authRun)return;
+ const {data,error}=result||{};if(error){sessionRetryScreen();return}
+ if(!data){clearSnapshots();await db.auth.signOut({scope:'local'});authScreen('허용된 계정이 아닙니다. 관리자에게 계정 등록을 요청하세요.');return}
+ role=data.slot;taskStatuses={mytasks:'open',sharedtasks:'open'};personalMode='tasks';workoutMonth=today().slice(0,7);workoutChartDate='';
+ restoreSnapshots();ready=true;render();
+ channel=db.channel('duet-changes').on('postgres_changes',{event:'*',schema:'public',table:'duet_records'},schedulePull).subscribe();
+ syncTimer=setInterval(refreshVisible,60000);
 }
-function connectGoogle(){if(!cloud){toast('공유 계정 설정 후 연결할 수 있어요');return}if(!googleClient){toast('Google OAuth Client ID를 설정해 주세요');return}let owner=user?.id||null;if(!ready||!owner)return;googleAuthOwner=owner;let generation=++googleAuthGeneration;try{googleClient=google.accounts.oauth2.initTokenClient({client_id:C.googleClientId,scope:GOOGLE_SCOPES.join(' '),callback:res=>{if(generation===googleAuthGeneration&&googleAuthOwner===owner)googleAuth(res)},error_callback:()=>{if(generation===googleAuthGeneration){googleAuthOwner=null;toast('Google 연결이 취소되었거나 실패했어요')}}});googleClient.requestAccessToken({prompt:'select_account'})}catch(e){googleAuthOwner=null;toast('Google 연결창을 열지 못했어요. 다시 시도해 주세요.')}}
-function disconnectGoogle(notify=true){forgetGoogleTab();googleAuthOwner=null;googleToken=null;googleExpiry=0;if(notify){render();toast('Google 연결 종료')}}
-async function googleApiFetch(path,options={}){
- const token=googleToken;
- if(!token||Date.now()>=googleExpiry){forgetGoogleTab();googleToken=null;googleExpiry=0;throw Error('Google 연결이 만료되었어요. 다시 연결해 주세요.')}
- let res=await fetch('https://www.googleapis.com/calendar/v3'+path,{...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...(options.headers||{})}});
- if(res.status===401){if(token===googleToken){forgetGoogleTab();googleToken=null;googleExpiry=0;}throw Error('Google 연결이 만료되었어요. 다시 연결해 주세요.')}
- if(!res.ok){let j=await res.json().catch(()=>({}));throw Error(j.error?.message||'Google 캘린더 요청 실패')}
- return res.status===204?null:res.json();
-}
-function googleFetch(path,options={},calendarId='primary'){
- return googleApiFetch('/calendars/'+encodeURIComponent(calendarId)+'/events'+path,options);
-}
-async function listGoogleCalendars(){
- let list=[],page='';
- do{
-  let p=new URLSearchParams({maxResults:'250',showHidden:'true',showDeleted:'false'});
-  if(page)p.set('pageToken',page);
-  let j=await googleApiFetch('/users/me/calendarList?'+p);
-  list.push(...(j.items||[]));page=j.nextPageToken||'';
- }while(page);
- return list.filter(c=>c.id&&!c.deleted&&['owner','writer','reader','writerWithoutPrivateAccess'].includes(c.accessRole));
-}
-// One-time Google migration. All Google requests are read-only; selected records live in Supabase.
-function googleImportEnd(){return plusDays(shiftMonth(today().slice(0,7),61)+'-01',-1)}
-function validImportDate(d){return /^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&dateKey(parse(d))===d}
-const importZone='Asia/Seoul';
-const importClock=new Intl.DateTimeFormat('en-CA',{timeZone:importZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-function importTime(value){
- let v=new Date(value);if(!Number.isFinite(v.getTime()))throw Error('시간 정보가 올바르지 않은 Google 일정이 있습니다.');
- let p=Object.fromEntries(importClock.formatToParts(v).map(x=>[x.type,x.value]));
- return {date:p.year.padStart(4,'0')+'-'+p.month+'-'+p.day,time:p.hour+':'+p.minute};
-}
-function importStart(x){return x.start?.date||importTime(x.start?.dateTime).date}
-async function googleImportRow(x,cal){
- const all=!!x.start?.date;
- let start=all?{date:x.start.date,time:''}:importTime(x.start?.dateTime);
- let end=all?{date:plusDays(x.end?.date||plusDays(start.date,1),-1),time:''}:x.end?.dateTime?importTime(x.end.dateTime):start;
- if(!validImportDate(start.date)||!validImportDate(end.date))throw Error('날짜 정보가 올바르지 않은 Google 일정이 있습니다.');
- const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([cal.id,x.id])));
- const id='g-import-'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
- return {id,kind:'event',visibility:'shared',data:{title:x.summary||'제목 없는 일정',date:start.date,endDate:end.date<start.date?start.date:end.date,time:start.time,endTime:end.time,notes:x.description||'',location:x.location||'',repeat:'none',importedFrom:'google',importCalendar:cal.summaryOverride||cal.summary||'Google'}};
-}
-async function googleImportPages(cal,params,guard,progress){
- let items=[],page='';
- do{
-  guard();
-  const p=new URLSearchParams({...params,maxResults:'2500',showDeleted:'false',timeZone:importZone});
-  if(page)p.set('pageToken',page);
-  const j=await googleFetch('?'+p,{},cal.id);
-  guard();items.push(...(j.items||[]));page=j.nextPageToken||'';
-  progress?.(items.length);
- }while(page);
- return items.filter(x=>x.id&&x.status!=='cancelled'&&(x.start?.date||x.start?.dateTime));
-}
-async function collectGoogleImport(cal,end,guard=()=>{},progress=()=>{}){
- const raw=await googleImportPages(cal,{singleEvents:'false'},guard,n=>progress('원본 '+n.toLocaleString('ko-KR')+'개 확인 중…'));
- const masters=raw.filter(x=>x.recurrence?.length&&!x.recurringEventId);
- // Normal one-off events are not limited by date. Expanded recurrence is bounded explicitly.
- const singles=raw.filter(x=>!x.recurrence?.length&&!x.recurringEventId);
- let occurrences=raw.filter(x=>x.recurringEventId&&importStart(x)<=end);
- if(masters.length){
-  let earliest=masters.concat(occurrences).map(importStart).sort()[0];
-  if(earliest<=end){
-   const expanded=await googleImportPages(cal,{singleEvents:'true',timeMin:new Date(plusDays(earliest,-1)+'T00:00:00+09:00').toISOString(),timeMax:new Date(plusDays(end,1)+'T00:00:00+09:00').toISOString()},guard,n=>progress('반복 일정 '+n.toLocaleString('ko-KR')+'개 확인 중…'));
-   occurrences=occurrences.concat(expanded.filter(x=>x.recurringEventId&&importStart(x)<=end));
-  }
- }
- let unique=[...new Map(singles.concat(occurrences).map(x=>[x.id,x])).values()],rows=[];
- for(let i=0;i<unique.length;i+=200){guard();rows.push(...await Promise.all(unique.slice(i,i+200).map(x=>googleImportRow(x,cal))))}
- return rows;
-}
-async function storeImportedEvents(rows,guard,progress){
- let saved=0;
- try{
-  for(let i=0;i<rows.length;i+=150){
-   guard();
-   // Do not overwrite any already imported event, even if either spouse edited it.
-   const {data,error}=await db.from('duet_records').upsert(rows.slice(i,i+150),{onConflict:'id',ignoreDuplicates:true}).select('id');
-   if(error)throw error;
-   saved+=(data||[]).length;guard();
-   progress(Math.min(i+150,rows.length),saved);
-  }
- }catch(e){throw Error('가져오기 중단 · 이번에 저장된 '+saved+'개는 유지됩니다. 다시 가져오면 중복을 건너뜁니다. '+(e.message||''))}
- return saved;
-}
-async function openGoogleImport(){
- if(!cloud||!ready||!user){toast('먼저 공유 계정으로 로그인해 주세요.');return}
- if(googleImportOpening||googleImportBusy)return;
- if(!connected()){connectGoogle();return}
- const owner=user.id,run=authRun,token=googleToken;
- const guard=()=>{if(!ready||user?.id!==owner||authRun!==run)throw Error('로그인 계정이 변경되었어요. 다시 시작해 주세요.')};
- const readGuard=()=>{guard();if(googleToken!==token||!connected())throw Error('Google 연결이 만료되었어요. 닫고 다시 가져와 주세요.')};
- googleImportOpening=true;
- try{
-  toast('Google 캘린더 목록을 불러오는 중…');
-  const calendars=await listGoogleCalendars();readGuard();
-  if(!calendars.length)throw Error('가져올 수 있는 Google 캘린더가 없어요.');
-  const current=sharedCalendar()?.id;
-  const options=calendars.map(c=>'<label class="import-calendar-option"><input type="checkbox" name="calendar" value="'+esc(c.id)+'" '+(c.id===current?'checked':'')+'><span><strong>'+esc(c.summaryOverride||c.summary||c.id)+'</strong><small>'+esc((c.primary?'기본 캘린더':c.id===current?'기존 공동 캘린더':'Google 캘린더')+(c.hidden?' · 숨김':'')+(c.accessRole==='reader'?' · 읽기 전용':''))+'</small></span></label>').join('');
-  modalShow('Google 일정 가져오기','<p class="small import-explain">선택한 캘린더의 일정은 제목·날짜·시간·장소·메모와 함께 복사되어 두 계정에 공유됩니다. 개인 캘린더는 공유할 의도가 있을 때만 선택하세요.</p><div class="import-calendars">'+options+'</div>'+field('반복 일정 가져올 마지막 날짜','importEnd','date',googleImportEnd(),'required min="'+today()+'"')+'<p class="small">일반 일정은 과거와 미래 모두 가져옵니다. 반복 일정은 위 날짜까지 각 회차로 복사합니다. Google 원본은 변경하지 않습니다.</p><p class="small import-status" id="google-import-status" aria-live="polite"></p>',async fd=>{
-   readGuard();
-   const chosen=calendars.filter(c=>fd.getAll('calendar').includes(c.id)),end=String(fd.get('importEnd')||'');
-   if(!chosen.length)throw Error('가져올 캘린더를 선택해 주세요.');
-   if(!validImportDate(end)||end<today()||end>'2099-12-30')throw Error('반복 일정의 마지막 날짜를 오늘 이후(2099년 12월 30일까지)로 선택해 주세요.');
-   const status=MR.querySelector('#google-import-status'),update=t=>{if(status)status.textContent=t;};
-   googleImportBusy=true;
-   try{
-    let rows=[];
-    for(let i=0;i<chosen.length;i++){
-     const cal=chosen[i],name=cal.summaryOverride||cal.summary||'Google';
-     rows.push(...await collectGoogleImport(cal,end,readGuard,t=>update((i+1)+'/'+chosen.length+' · '+name+' · '+t)));
-    }
-    const unique=[...new Map(rows.map(r=>[r.id,r])).values()];
-    guard();
-    if(!unique.length)throw Error('선택한 캘린더에 가져올 일정이 없어요.');
-    if(!confirm(unique.length.toLocaleString('ko-KR')+'개 일정을 공동 캘린더로 복사할까요? 선택한 일정의 제목과 메모, 장소를 포함해 두 계정 모두 볼 수 있습니다. Google 원본은 유지됩니다.'))throw Error('가져오기를 취소했습니다.');
-    const saved=await storeImportedEvents(unique,guard,(n,count)=>update(n.toLocaleString('ko-KR')+'/'+unique.length.toLocaleString('ko-KR')+'개 처리 · '+count.toLocaleString('ko-KR')+'개 신규 저장'));
-    guard();await pull();guard();disconnectGoogle(false);
-    return saved.toLocaleString('ko-KR')+'개 가져왔어요 · 중복 '+(unique.length-saved).toLocaleString('ko-KR')+'개 제외';
-   }finally{googleImportBusy=false}
-  });
-  MR.querySelector('[type=submit]').textContent='가져오기';
- }catch(e){toast(e.message||'Google 캘린더 목록을 가져오지 못했어요.')}
- finally{googleImportOpening=false}
-}
-
+async function init(){if(!cloud&&(C.supabaseUrl||C.supabasePublishableKey)){AP.innerHTML='<div class="auth-wrap"><div class="panel auth-card">'+brand()+'<h1>설정 확인</h1><p class="error">Supabase URL과 공개용 키를 모두 입력해 주세요.</p></div></div>';return}if(cloud){try{if(!/^https:\/\//.test(C.supabaseUrl)||String(C.supabasePublishableKey).startsWith('sb_secret_'))throw Error('설정값을 확인하세요. 공개용 키만 사용합니다.');await script('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js');const recoveryParams=new URLSearchParams(window.location.hash.slice(1)),recoveryToken=recoveryParams.get('type')==='recovery'?recoveryParams.get('access_token'):null;db=window.supabase.createClient(C.supabaseUrl,C.supabasePublishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});db.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){if(!recoveryMode)recoveryScreen(session);return}if(!recoveryMode&&(event==='SIGNED_OUT'||event==='SIGNED_IN'))setTimeout(()=>{if(!recoveryMode&&(session?.user?.id!==user?.id||!ready))void applySession(session)},0)});const {data,error:sessionError}=await db.auth.getSession();if(!recoveryMode){if(sessionError&&!recoveryToken)sessionRetryScreen();else if(recoveryToken&&data.session?.access_token===recoveryToken)recoveryScreen(data.session);else if(recoveryToken){authScreen('복구 링크가 만료되었어요. 새 링크를 요청해 주세요.')}else await applySession(data.session)}}catch(e){AP.innerHTML='<div class="auth-wrap"><div class="panel auth-card">'+brand()+'<h1>연결하지 못했어요</h1><p class="error">'+esc(e.message)+'</p><button class="button full" onclick="location.reload()">다시 시도</button></div></div>';return}}else{demoLoad();ready=true;render()}}
 function matches(r,d){let x=r.data;if(!x.date||d<x.date)return false;let end=x.endDate||x.date;if(x.repeat==='none'||!x.repeat){if(x.time&&x.endTime==='00:00'&&end>x.date)end=plusDays(end,-1);return d<=end;}if(x.repeat==='daily')return true;if(x.repeat==='weekly')return parse(d).getDay()===parse(x.date).getDay();if(x.repeat==='monthly')return d.slice(8)===x.date.slice(8);if(x.repeat==='yearly')return d.slice(5)===x.date.slice(5);return false}
-function sharedCalendar(){return rid('duet-google-shared')?.data||null}
-function connected(){return Boolean(googleToken&&googleExpiry>Date.now())}
 function taskRecords(){return rkind('memo').filter(r=>r.data.mode==='task'&&((r.data.assignee==='both'&&r.visibility==='shared')||(r.data.assignee===role&&r.visibility==='private'&&isMine(r))))}
-function isWorkout(r){return r.kind==='event'&&r.source!=='google'&&r.data?.mode==='workout'}
+function isWorkout(r){return r.kind==='event'&&r.data?.mode==='workout'}
 function isOwnWorkout(r){return isWorkout(r)&&r.visibility==='private'&&r.data.assignee===role&&isMine(r)}
 function workoutRecords(){return rkind('event').filter(isOwnWorkout)}
-function isPrivateSchedule(r){return r.kind==='event'&&!isWorkout(r)&&r.source!=='google'&&r.visibility==='private'&&isMine(r)}
+function isPrivateSchedule(r){return r.kind==='event'&&!isWorkout(r)&&r.visibility==='private'&&isMine(r)}
 function recurringSchedule(r){return r.data.repeat&&r.data.repeat!=='none'}
 function eventDone(r,d){if(!isPrivateSchedule(r))return false;return recurringSchedule(r)?(r.data.doneDates||[]).includes(d):!!r.data.done}
 function completedEventData(r,d,checked){
@@ -406,7 +357,7 @@ function calendarWeek(days){
 }
 function calendar(){
  let first=month+'-01',start=plusDays(first,-parse(first).getDay()),days=Array.from({length:42},(_,i)=>plusDays(start,i)),dayEvents=eventsOn(selected);
- return head('일정','우리의 공동 캘린더','add-event')+'<section class="panel calendar-panel"><div class="calendar-head">'+monthNav(month,'cal')+'<button class="button secondary" data-act="today">오늘</button></div><div class="calendar calendar-spanning"><div class="calendar-weekdays">'+['일','월','화','수','목','금','토'].map(x=>'<div class="weekday">'+x+'</div>').join('')+'</div>'+Array.from({length:6},(_,i)=>calendarWeek(days.slice(i*7,i*7+7))).join('')+'</div><div class="google-row"><span class="small">공동 일정 · 두 계정에 공유됩니다</span><button class="text-btn" data-act="google-import">Google 일정 가져오기</button></div></section><section class="panel day-detail"><div class="section-head"><h2>'+dateLabel(selected)+'</h2><button class="text-btn" data-act="add-event">+ 공동 일정</button></div>'+(dayEvents.length?dayEvents.map(r=>eventRow(r,selected,false)).join(''):empty('calendar','이날 등록된 일정이 없어요.'))+'</section>'
+ return head('일정','우리의 공동 캘린더','add-event')+'<section class="panel calendar-panel"><div class="calendar-head">'+monthNav(month,'cal')+'<button class="button secondary" data-act="today">오늘</button></div><div class="calendar calendar-spanning"><div class="calendar-weekdays">'+['일','월','화','수','목','금','토'].map(x=>'<div class="weekday">'+x+'</div>').join('')+'</div>'+Array.from({length:6},(_,i)=>calendarWeek(days.slice(i*7,i*7+7))).join('')+'</div></section><section class="panel day-detail"><div class="section-head"><h2>'+dateLabel(selected)+'</h2><button class="text-btn" data-act="add-event">+ 공동 일정</button></div>'+(dayEvents.length?dayEvents.map(r=>eventRow(r,selected,false)).join(''):empty('calendar','이날 등록된 일정이 없어요.'))+'</section>'
 }
 
 // Korean lunisolar calendar (ICU dangi), not the Chinese calendar.
@@ -582,8 +533,8 @@ function dates(){
  let rs=dateRecords().filter(r=>dateStatus==='all'||(dateStatus==='visited'?r.data.visited:!r.data.visited)).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
  return head('데이트','함께 가고 싶은 곳')+'<div class="date-toolbar"><div class="segments">'+[['wish','가고 싶은 곳'],['visited','다녀온 곳'],['all','전체']].map(([v,t])=>'<button data-date-status="'+v+'" class="seg '+(dateStatus===v?'active':'')+'">'+t+'</button>').join('')+'</div><button class="button date-add" type="button" data-act="add-datewish">'+ico('plus',true)+' 장소 추가</button></div>'+(rs.length?'<section class="panel date-list"><div class="date-list-head"><span>분류</span><span>장소</span><span>주소</span><span>메모</span><span>방문</span><span>관리</span></div>'+rs.map(r=>{let d=r.data,pending=dateDeletePending.has(r.id);return '<div class="date-list-row '+(d.visited?'visited':'')+'"><div class="date-cat"><span class="tag shared">'+esc(d.category||'기타')+'</span></div><div class="date-place">'+esc(d.title)+(d.url&&/^https?:\/\//i.test(d.url)?'<a class="date-link" href="'+esc(d.url)+'" target="_blank" rel="noopener noreferrer"> 링크 ↗</a>':'')+'</div><div class="date-address">'+esc(d.location||'—')+'</div><div class="date-notes">'+esc(d.notes||'—')+'</div><label class="date-visit"><input type="checkbox" data-date-check="'+esc(r.id)+'" '+(d.visited?'checked':'')+' aria-label="'+esc(d.title)+' 방문 완료"></label><div class="date-actions"><button class="icon-btn date-edit" type="button" data-action="edit" data-id="'+esc(r.id)+'" aria-label="'+esc(d.title)+' 편집" '+(pending?'disabled':'')+'>'+ico('edit',true)+'</button><button class="date-delete" type="button" data-action="delete-date" data-id="'+esc(r.id)+'" aria-label="'+esc(d.title)+' 삭제" '+(pending?'disabled':'')+'>'+(pending?'삭제 중':'삭제')+'</button></div></div>'}).join('')+'</section>':'<section class="panel">'+empty('heart',dateStatus==='visited'?'아직 다녀온 곳이 없어요.':'함께 가고 싶은 장소를 기록해 보세요.')+'</section>');
 }
-function settings(){return head('설정','Work Scheduler')+'<section class="panel settings-block"><div class="section-head"><h2>위젯</h2></div><div class="setting-row"><div><p>PC · 내 할 일</p><small>작은 창에서 바로 확인하고 체크하기</small></div><button class="button secondary" data-act="widget-open">열기</button></div><div class="setting-row"><div><p>iPhone · 홈 화면 위젯</p><small>Scriptable 앱에서 전용 스크립트를 실행하세요.</small></div><button class="button secondary" data-act="widget-ios">설치 안내</button></div></section>'+'<section class="panel settings-block"><div class="section-head"><h2>우리의 기념일</h2></div><div class="setting-row"><div><p>'+esc(anniversary()||'기념일 미설정')+'</p><small>두 사람이 사귀기 시작한 날</small></div><button class="button secondary" data-act="anniversary">설정</button></div></section><section class="panel settings-block"><div class="section-head"><h2>계정</h2></div><div class="setting-row"><div><p>'+esc(names[role])+'</p><small>'+esc(cloud?user?.email:'미리보기 · 이 기기에만 저장')+'</small></div>'+(cloud?'<button class="button secondary" data-act="logout">로그아웃</button>':'')+'</div>'+(cloud?'<div class="setting-row"><div><p>비밀번호</p><small>현재 계정의 비밀번호 변경</small></div><button class="button secondary" data-act="change-password">변경</button></div>':'')+'<div class="setting-row"><div><p>공유 데이터</p><small>'+esc(cloud?syncLabel:'Supabase 설정 필요')+'</small></div>'+(cloud?'<button class="button secondary" data-act="refresh">새로고침</button>':'')+'</div></section><section class="panel settings-block"><div class="section-head"><h2>일정 가져오기</h2></div><div class="setting-row"><div><p>Google 캘린더에서 가져오기</p><small>기존 일정만 복사하고 이후에는 우리 앱에서 관리합니다.</small></div><button class="button secondary" data-act="google-import">가져오기</button></div></section><section class="panel settings-block"><div class="section-head"><h2>앱 사용 안내</h2></div><div class="setting-row"><div><p>홈 화면에 추가</p><small>iPhone: Safari 공유 버튼 → 홈 화면에 추가</small></div></div><div class="setting-row"><div><p>개인 일정·할 일은 나만 보기</p><small>개인 일정·할 일·운동 기록은 나만, 공동 일정·할 일과 가계부·데이트는 둘 다 볼 수 있습니다.</small></div></div>'+(!cloud?'<div class="setting-row"><div><p>미리보기 기록 초기화</p><small>이 기기의 테스트 기록만 삭제</small></div><button class="button danger" data-act="reset-demo">초기화</button></div>':'')+'</section>'}
-function render(){if(!ready)return;if(widgetMode){renderWidget();return}const homeScroll=new Map(Array.from(AP.querySelectorAll?.('.home-card-scroll')||[],el=>[el.dataset.homeScroll,el.scrollTop]));const oldTx=AP.querySelector?.('.ledger-tx-scroll'),txScroll=oldTx?.dataset?.ledgerKey?{key:oldTx.dataset.ledgerKey,top:oldTx.scrollTop}:null;const oldGraph=AP.querySelector?.('.workout-graph-scroll'),graphScroll=oldGraph?.dataset?.month?{month:oldGraph.dataset.month,left:oldGraph.scrollLeft}:null;let contents={home,calendar,ledger,mytasks:()=>tasksPage(false),sharedtasks:()=>tasksPage(true),legacy:legacyNotes,dates,travel:travelPage,birthdays:birthdaysPage,settings}[view]();AP.innerHTML='<div class="desktop-shell"><aside class="sidebar">'+nav()+'<div class="side-foot"><button class="nav-btn '+(view==='settings'?'active':'')+'" data-tab="settings">'+ico('settings')+' 설정</button><p class="small" style="padding:10px 12px"><span class="dot '+(cloud&&syncLabel==='공유 중'?'online':'')+'"></span>'+esc(cloud?syncLabel:'미리보기')+'</p></div></aside><main class="main">'+(!cloud?'<div class="demo-banner"><span>미리보기 · 이 기기에만 저장됩니다. 실제 개인정보는 연동 후 입력하세요.</span><button class="text-btn" data-tab="settings">설정</button></div>':'')+contents+'</main></div>'+nav(true);resizeQuickTask(AP.querySelector?.('[data-quick-task-input]'));restoreWorkoutGraph(graphScroll);const newTx=AP.querySelector?.('.ledger-tx-scroll');if(txScroll&&newTx?.dataset?.ledgerKey===txScroll.key)newTx.scrollTop=txScroll.top;for(const el of AP.querySelectorAll?.('.home-card-scroll')||[])if(homeScroll.has(el.dataset.homeScroll))el.scrollTop=homeScroll.get(el.dataset.homeScroll)}
+function settings(){return head('설정','Work Scheduler')+'<section class="panel settings-block"><div class="section-head"><h2>위젯</h2></div><div class="setting-row"><div><p>PC · 내 할 일</p><small>작은 창에서 바로 확인하고 체크하기</small></div><button class="button secondary" data-act="widget-open">열기</button></div><div class="setting-row"><div><p>iPhone · 홈 화면 위젯</p><small>Scriptable 앱에서 전용 스크립트를 실행하세요.</small></div><button class="button secondary" data-act="widget-ios">설치 안내</button></div></section>'+'<section class="panel settings-block"><div class="section-head"><h2>우리의 기념일</h2></div><div class="setting-row"><div><p>'+esc(anniversary()||'기념일 미설정')+'</p><small>두 사람이 사귀기 시작한 날</small></div><button class="button secondary" data-act="anniversary">설정</button></div></section><section class="panel settings-block"><div class="section-head"><h2>계정</h2></div><div class="setting-row"><div><p>'+esc(names[role])+'</p><small>'+esc(cloud?user?.email:'미리보기 · 이 기기에만 저장')+'</small></div>'+(cloud?'<button class="button secondary" data-act="logout">로그아웃</button>':'')+'</div>'+(cloud?'<div class="setting-row"><div><p>비밀번호</p><small>현재 계정의 비밀번호 변경</small></div><button class="button secondary" data-act="change-password">변경</button></div>':'')+'<div class="setting-row"><div><p>공유 데이터</p><small>'+esc(cloud?syncLabel:'Supabase 설정 필요')+'</small></div>'+(cloud?'<button class="button secondary" data-act="refresh">새로고침</button>':'')+'</div></section><section class="panel settings-block"><div class="section-head"><h2>앱 사용 안내</h2></div><div class="setting-row"><div><p>홈 화면에 추가</p><small>iPhone: Safari 공유 버튼 → 홈 화면에 추가</small></div></div><div class="setting-row"><div><p>개인 일정·할 일은 나만 보기</p><small>개인 일정·할 일·운동 기록은 나만, 공동 일정·할 일과 가계부·데이트는 둘 다 볼 수 있습니다.</small></div></div>'+(!cloud?'<div class="setting-row"><div><p>미리보기 기록 초기화</p><small>이 기기의 테스트 기록만 삭제</small></div><button class="button danger" data-act="reset-demo">초기화</button></div>':'')+'</section>'}
+function render(){if(!ready)return;if(cloud){const plan=planForView();if(activeScope!==plan.key){activateScope(plan);void pull()}}if(widgetMode){if(cloud&&!loadedScope){AP.innerHTML='<main class="work-widget">'+viewLoading()+'</main>';return}renderWidget();return}const homeScroll=new Map(Array.from(AP.querySelectorAll?.('.home-card-scroll')||[],el=>[el.dataset.homeScroll,el.scrollTop]));const oldTx=AP.querySelector?.('.ledger-tx-scroll'),txScroll=oldTx?.dataset?.ledgerKey?{key:oldTx.dataset.ledgerKey,top:oldTx.scrollTop}:null;const oldGraph=AP.querySelector?.('.workout-graph-scroll'),graphScroll=oldGraph?.dataset?.month?{month:oldGraph.dataset.month,left:oldGraph.scrollLeft}:null;let contents=cloud&&!loadedScope?viewLoading():{home,calendar,ledger,mytasks:()=>tasksPage(false),sharedtasks:()=>tasksPage(true),legacy:legacyNotes,dates,travel:travelPage,birthdays:birthdaysPage,settings}[view]();AP.innerHTML='<div class="desktop-shell"><aside class="sidebar">'+nav()+'<div class="side-foot"><button class="nav-btn '+(view==='settings'?'active':'')+'" data-tab="settings">'+ico('settings')+' 설정</button><p class="small" style="padding:10px 12px"><span class="dot '+(cloud&&syncLabel==='공유 중'?'online':'')+'"></span>'+esc(cloud?syncLabel:'미리보기')+'</p></div></aside><main class="main">'+(!cloud?'<div class="demo-banner"><span>미리보기 · 이 기기에만 저장됩니다. 실제 개인정보는 연동 후 입력하세요.</span><button class="text-btn" data-tab="settings">설정</button></div>':'')+contents+'</main></div>'+nav(true);resizeQuickTask(AP.querySelector?.('[data-quick-task-input]'));restoreWorkoutGraph(graphScroll);const newTx=AP.querySelector?.('.ledger-tx-scroll');if(txScroll&&newTx?.dataset?.ledgerKey===txScroll.key)newTx.scrollTop=txScroll.top;for(const el of AP.querySelectorAll?.('.home-card-scroll')||[])if(homeScroll.has(el.dataset.homeScroll))el.scrollTop=homeScroll.get(el.dataset.homeScroll)}
 function widgetUrl(){
  const url=new URL('./',window.location.href);url.searchParams.set('widget','tasks');return url.href
 }
@@ -642,7 +593,7 @@ async function saveTrip(data,original=null){
  // Guard the entire trip against conflicting edits on the two devices.
  let {data:saved,error}=await db.from('duet_records').update({data:next}).eq('id',current.id).eq('kind','memo').eq('visibility','shared').eq('data->>mode','trip').eq('data->>revision',original.data.revision).select().maybeSingle();
  if(error)throw error;if(!saved){void pull();throw tripConflict()}
- let i=records.findIndex(x=>x.id===current.id);if(i<0)records.push(saved);else records[i]=saved;void pull();return current.id
+ let i=records.findIndex(x=>x.id===current.id);if(i<0)records.push(saved);else records[i]=saved;afterMutation();return current.id
 }
 function itinerarySorted(r){return [...tripItems(r)].sort((a,b)=>a.date.localeCompare(b.date)||(a.time||'00:00').localeCompare(b.time||'00:00')||String(a.id).localeCompare(String(b.id)))}
 function tripRange(d){return String(d.startDate).replaceAll('-','.')+' – '+String(d.endDate).replaceAll('-','.')}
@@ -690,7 +641,7 @@ async function deleteTravel(){
  if(!confirm('“'+r.data.title+'” 여행과 '+tripItems(r).length+'개 여행 일정을 모두 삭제할까요? 두 사람의 목록에서 삭제됩니다.'))return;
  tripDeleting=true;
  try{
-  if(cloud){if(!ready||!user)throw Error('로그인이 필요합니다.');let {data,error}=await db.from('duet_records').delete().eq('id',r.id).eq('kind','memo').eq('visibility','shared').eq('data->>mode','trip').eq('data->>revision',r.data.revision).select('id');if(error)throw error;if(!data?.length){void pull();throw tripConflict()}records=records.filter(x=>x.id!==r.id);void pull()}
+  if(cloud){if(!ready||!user)throw Error('로그인이 필요합니다.');let {data,error}=await db.from('duet_records').delete().eq('id',r.id).eq('kind','memo').eq('visibility','shared').eq('data->>mode','trip').eq('data->>revision',r.data.revision).select('id');if(error)throw error;if(!data?.length){void pull();throw tripConflict()}records=records.filter(x=>x.id!==r.id);afterMutation()}
   else await deleteRecord(r);
   selectedTripId='';toast('여행을 삭제했어요.')
  }catch(e){toast(e.message||'삭제하지 못했어요.')}
@@ -702,7 +653,7 @@ function select(label,name,options,value){return '<div class="field"><label for=
 function textarea(label,name,value='',placeholder=''){return '<div class="field"><label for="f-'+name+'">'+label+'</label><textarea id="f-'+name+'" name="'+name+'" placeholder="'+esc(placeholder)+'">'+esc(value)+'</textarea></div>'}
 function checked(label,name,v){return '<label class="check-field"><input type="checkbox" name="'+name+'" '+(v?'checked':'')+'>'+label+'</label>'}
 function modalShow(title,html,onSubmit,r=null){modal={r,onSubmit};MR.innerHTML='<div class="modal-backdrop" data-act="close-bg"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><h2 id="modal-title">'+esc(title)+'</h2><button class="icon-btn" data-act="close-modal" aria-label="닫기">'+ico('close')+'</button></div><form id="editor">'+html+'<p class="error" id="editor-error" role="alert" aria-live="assertive"></p><div class="modal-actions">'+(r?'<button class="button danger" type="button" data-act="delete">삭제</button>':'')+'<button class="button" type="submit">저장</button></div></form></section></div>';let f=MR.querySelector('form');f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('[type=submit]'),err=f.querySelector('#editor-error');if(b.disabled)return;const originalLabel=b.textContent;b.disabled=true;b.textContent=originalLabel==='가져오기'?'가져오는 중…':'저장 중…';err.textContent='';try{const result=await onSubmit(new FormData(f));closeModal();toast(typeof result==='string'?result:'저장했어요')}catch(e){if(f.isConnected){err.textContent=e?.message||'저장하지 못했어요. 연결 상태를 확인해 주세요.';err.scrollIntoView?.({block:'nearest',behavior:'smooth'})}}finally{b.disabled=false;b.textContent=originalLabel}};setTimeout(()=>{const el=MR.querySelector('input:not([type=checkbox]), select, textarea');if(el&&!window.matchMedia('(max-width:760px)').matches)el.focus()},50)}
-function closeModal(){if(googleImportBusy)return;modal=null;MR.innerHTML='';render()}
+function closeModal(){modal=null;MR.innerHTML='';render()}
 function setHidden(name,hide){let e=MR.querySelector('#f-'+name)?.closest('.field');if(e)e.classList.toggle('hidden',hide)}
 function eventEditor(r=null){
  let d=r?.data||{},s=d.date||(view==='calendar'?selected:view==='home'?homeScheduleDate():today());
@@ -792,14 +743,14 @@ function excelRecords(text){
  }catch(e){throw Error((i+1)+'번째 데이터 행: '+e.message)}})
 }
 async function saveMany(rows){if(!rows.length)return;if(!cloud){records.push(...rows.map(r=>({...r,created_by:'demo',created_at:new Date().toISOString()})));persistDemo();return}if(!ready||!user)throw Error('로그인이 필요합니다.');
- let owner=user.id;let {data,error}=await db.from('duet_records').insert(rows).select();if(error)throw error;if(user?.id===owner){const returned=new Set(data.map(r=>r.id));records=records.filter(r=>!returned.has(r.id)).concat(data);void pull()}
+ let owner=user.id;let {data,error}=await db.from('duet_records').insert(rows).select();if(error)throw error;if(user?.id===owner){const returned=new Set(data.map(r=>r.id));records=records.filter(r=>!returned.has(r.id)).concat(data);afterMutation()}
 }
 function excelImport(){modalShow('엑셀 내역 붙여넣기','<p class="small" style="margin-bottom:15px">엑셀에서 행을 복사해 붙여넣으세요. 날짜와 금액은 필수이고 내용은 비워도 됩니다. 수입은 결제수단을 비워두세요. 구분을 비워두면 지출입니다. 아래 열 순서로 붙여넣으세요. 기존 날짜부터 시작하는 형식도 사용할 수 있어요.</p><div class="box" style="background:var(--bg);padding:10px;border-radius:9px;margin-bottom:12px;font-size:12px">구분　카테고리　날짜　결제수단　내용　금액</div>'+textarea('엑셀 복사 내용','excel','','엑셀에서 복사한 셀을 여기에 붙여넣기'),async fd=>{let rows=excelRecords(String(fd.get('excel')||''));if(!confirm(rows.length+'건을 공동 가계부에 새로 추가할까요?'))throw Error('등록을 취소했습니다.');await saveMany(rows);ledgerMonth=rows[0].data.date.slice(0,7)})}
 function excelCell(v){let x=String(v??'').replace(/[\t\r\n]/g,' ');return /^\s*[=+@-]/.test(x)?"'"+x:x}
 function excelText(){return [['구분','카테고리','날짜','결제수단','내용','금액'].join('\t'),...monthTransactions(ledgerMonth).map(r=>[r.data.flow==='income'?'수입':'지출',excelCell(r.data.category),r.occurrence,excelCell(r.data.flow==='income'?'':r.data.method),excelCell(r.data.title),Number(r.data.amount)].join('\t'))].join('\n')}
 async function excelExport(){let txt=excelText();try{if(!navigator.clipboard)throw Error();await navigator.clipboard.writeText(txt);toast('월별 내역을 복사했어요. 엑셀에 붙여넣으세요.')}catch{modal={};MR.innerHTML='<div class="modal-backdrop" data-act="close-bg"><section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>엑셀로 복사</h2><button class="icon-btn" data-act="close-modal">'+ico('close')+'</button></div><p class="small">아래 내용을 전체 선택하여 복사 후 엑셀에 붙여넣으세요.</p>'+textarea('월별 내역','export',txt)+'</section></div>';MR.querySelector('textarea').select()}}
 function edit(id){let r=rid(id);if(!r){toast('항목이 없거나 삭제되었어요');return}if(isWorkout(r)){workoutEditor(r);return}if(r.kind==='event'){if(isPrivateSchedule(r))privateEventEditor(r);else if(r.visibility==='shared')eventEditor(r);}if(r.kind==='transaction')txEditor(r);if(r.kind==='memo'){if(r.data.mode==='task'){if(taskRecords().some(x=>x.id===r.id))taskEditor(r);else toast('개인 할 일은 본인만 볼 수 있어요.');}else if(r.data.mode==='datewish')dateEditor(r);else if(r.data.mode==='birthday')birthdayEditor(r);else if(r.data.mode==='trip'){if(getTrip(r.id)){view='travel';selectedTripId=r.id;tripEditor(r)}}else if(!['anniversary','google_shared'].includes(r.data.mode))memoEditor(r)}}
-async function act(a){switch(a){case 'widget-open':openTaskWidget();break;case 'widget-full':openFullScheduler();break;case 'widget-ios':iosWidgetHelp();break;case 'widget-scope':widgetScope=widgetScope==='today'?'all':'today';render();break;case 'change-password':changePassword();break;case 'add-workout':{let f=MR.querySelector('form'),due=f?.querySelector('[name=due]');let prefill=due?{title:f.querySelector('[name=title]')?.value||'',date:due.value&&due.value<=today()?due.value:today(),notes:f.querySelector('[name=notes]')?.value||''}:{};workoutEditor(null,prefill);break;}case 'workout-prev':case 'workout-next':workoutMonth=shiftMonth(workoutMonth,a==='workout-prev'?-1:1);workoutChartDate='';render();break;case 'workout-current':workoutMonth=today().slice(0,7);workoutChartDate=today();render();break;case 'home-event-prev':moveHomeDate(-1);break;case 'home-event-next':moveHomeDate(1);break;case 'home-event-today':moveHomeDate(0);break;case 'add-event':eventEditor(null,'shared');break;case 'add-private-event':taskEditor(null,role);break;case 'add-tx':if(view==='home')ledgerMonth=today().slice(0,7);txEditor();break;case 'add-memo':memoEditor();break;case 'add-task':taskEditor();break;case 'add-datewish':dateEditor();break;case 'add-birthday':birthdayEditor();break;case 'add-trip':tripEditor();break;case 'trip-list':selectedTripId='';render();break;case 'edit-trip':{let r=getTrip();if(r)tripEditor(r);break;}case 'add-trip-item':tripItemEditor();break;case 'delete-trip':await deleteTravel();break;case 'anniversary':anniversaryEditor();break;case 'google-import':await openGoogleImport();break;case 'excel-import':excelImport();break;case 'excel-export':await excelExport();break;case 'legacy-mode':setTab('legacy');break;case 'tasks-mode':setTab('sharedtasks');break;case 'home-budget':ledgerMonth=today().slice(0,7);budgetEditor();break;case 'budget':budgetEditor();break;case 'cal-prev':case 'cal-next':month=shiftMonth(month,a==='cal-prev'?-1:1);selected=month+'-01';render();break;case 'today':selected=today();month=selected.slice(0,7);render();break;case 'ledger-prev':case 'ledger-next':ledgerMonth=shiftMonth(ledgerMonth,a==='ledger-prev'?-1:1);render();break;case 'close-modal':closeModal();break;case 'refresh':await pull();toast('동기화 확인');break;case 'logout':if(confirm('로그아웃할까요?')){disconnectGoogle(false,false);await db.auth.signOut({scope:'local'});await applySession(null)}break;case 'reset-demo':if(confirm('이 기기의 미리보기 기록을 모두 삭제할까요?')){records=[];persistDemo();render();toast('초기화했어요')}break;case 'delete':{let r=modal?.r;if(!r)return;let msg=r.kind==='transaction'&&r.data.repeat?'반복 거래 원본 및 모든 반복 발생을 삭제할까요?':'이 항목을 삭제할까요?';if(!confirm(msg))return;let button=MR.querySelector('[data-act=delete]');button.disabled=true;try{await deleteRecord(r);closeModal();toast('삭제했어요')}catch(e){MR.querySelector('#editor-error').textContent=e.message;button.disabled=false}break}}}
+async function act(a){switch(a){case 'widget-open':openTaskWidget();break;case 'widget-full':openFullScheduler();break;case 'widget-ios':iosWidgetHelp();break;case 'widget-scope':widgetScope=widgetScope==='today'?'all':'today';render();break;case 'change-password':changePassword();break;case 'add-workout':{let f=MR.querySelector('form'),due=f?.querySelector('[name=due]');let prefill=due?{title:f.querySelector('[name=title]')?.value||'',date:due.value&&due.value<=today()?due.value:today(),notes:f.querySelector('[name=notes]')?.value||''}:{};workoutEditor(null,prefill);break;}case 'workout-prev':case 'workout-next':workoutMonth=shiftMonth(workoutMonth,a==='workout-prev'?-1:1);workoutChartDate='';render();break;case 'workout-current':workoutMonth=today().slice(0,7);workoutChartDate=today();render();break;case 'home-event-prev':moveHomeDate(-1);break;case 'home-event-next':moveHomeDate(1);break;case 'home-event-today':moveHomeDate(0);break;case 'add-event':eventEditor(null,'shared');break;case 'add-private-event':taskEditor(null,role);break;case 'add-tx':if(view==='home')ledgerMonth=today().slice(0,7);txEditor();break;case 'add-memo':memoEditor();break;case 'add-task':taskEditor();break;case 'add-datewish':dateEditor();break;case 'add-birthday':birthdayEditor();break;case 'add-trip':tripEditor();break;case 'trip-list':selectedTripId='';render();break;case 'edit-trip':{let r=getTrip();if(r)tripEditor(r);break;}case 'add-trip-item':tripItemEditor();break;case 'delete-trip':await deleteTravel();break;case 'anniversary':anniversaryEditor();break;case 'excel-import':excelImport();break;case 'excel-export':await excelExport();break;case 'legacy-mode':setTab('legacy');break;case 'tasks-mode':setTab('sharedtasks');break;case 'home-budget':ledgerMonth=today().slice(0,7);budgetEditor();break;case 'budget':budgetEditor();break;case 'cal-prev':case 'cal-next':month=shiftMonth(month,a==='cal-prev'?-1:1);selected=month+'-01';render();break;case 'today':selected=today();month=selected.slice(0,7);render();break;case 'ledger-prev':case 'ledger-next':ledgerMonth=shiftMonth(ledgerMonth,a==='ledger-prev'?-1:1);render();break;case 'close-modal':closeModal();break;case 'refresh':if(!loadedScope){syncLabel='불러오는 중';render()}if(await pull(true))toast('동기화 완료');else toast('동기화를 확인하지 못했어요');break;case 'logout':if(confirm('로그아웃할까요?')){clearSnapshots();let {error}=await db.auth.signOut({scope:'local'});if(error){toast('로그아웃하지 못했어요. 다시 시도해 주세요.');break}await applySession(null)}break;case 'reset-demo':if(confirm('이 기기의 미리보기 기록을 모두 삭제할까요?')){records=[];persistDemo();render();toast('초기화했어요')}break;case 'delete':{let r=modal?.r;if(!r)return;let msg=r.kind==='transaction'&&r.data.repeat?'반복 거래 원본 및 모든 반복 발생을 삭제할까요?':'이 항목을 삭제할까요?';if(!confirm(msg))return;let button=MR.querySelector('[data-act=delete]');button.disabled=true;try{await deleteRecord(r);closeModal();toast('삭제했어요')}catch(e){MR.querySelector('#editor-error').textContent=e.message;button.disabled=false}break}}}
 document.addEventListener('input',e=>{let el=e.target;if(el.matches('[data-quick-task-input]')){let key=el.dataset.quickTaskInput;if(key===taskPageKey()){quickTaskDrafts[key]=el.value;resizeQuickTask(el)}}else if(el.matches('[data-inline-task-input]')&&inlineTaskEdit?.id===el.dataset.inlineTaskInput){inlineTaskEdit.text=el.value}});
 document.addEventListener('submit',e=>{let f=e.target;if(f.matches('[data-quick-task-form]')){e.preventDefault();const el=f.querySelector('[data-quick-task-input]');void submitQuickTask(f.dataset.quickTaskForm,el.value)}else if(f.matches('[data-inline-task-form]')){e.preventDefault();void saveInlineTask(f.dataset.inlineTaskForm,f.querySelector('[data-inline-task-input]').value)}});
 document.addEventListener('dblclick',e=>{const title=e.target.closest('[data-inline-task-title]');if(title){e.preventDefault();beginInlineTask(title.dataset.inlineTaskTitle)}});
@@ -819,7 +770,8 @@ if(!el.matches('input[data-check]'))return;let r=rid(el.dataset.check);if(!r)ret
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal)closeModal()});
 window.addEventListener('online',()=>{if(cloud&&!ready&&sessionRetryTimer!==null)void retrySavedSession();else if(cloud&&ready)void pull()});
 window.addEventListener('storage',e=>{if(ready&&!cloud&&e.key===demoKey){demoLoad();backgroundRender()}});
-window.addEventListener('focus',()=>{if(ready&&!modal)backgroundRender();if(ready&&cloud&&!googleImportBusy)void pull()});
+window.addEventListener('focus',()=>{if(ready&&!modal)backgroundRender();refreshVisible()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVisible()});
 let lastPlannerDate=today();setInterval(()=>{let t=today();if(ready&&!modal&&t!==lastPlannerDate){lastPlannerDate=t;backgroundRender();}},30000);
-if('serviceWorker' in navigator&&location.protocol!=='file:')window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+if('serviceWorker' in navigator&&location.protocol!=='file:')window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>{}));
 void init();
