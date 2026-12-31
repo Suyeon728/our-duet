@@ -302,3 +302,68 @@
 .import-calendar-option strong{display:block;font-size:13px;font-weight:650}
 .import-calendar-option small{display:block;color:var(--muted);font-size:11px;margin-top:3px}
 .import-status{margin-top:12px;line-height:1.6;color:var(--green);overflow-wrap:anywhere}
+
+/* Neutral compact Work Scheduler window */
+.brand-mark img{display:block;border-radius:12px;max-width:100%;max-height:100%}
+.task-page-tools{display:flex;align-items:center;gap:12px}
+.task-widget-open{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.widget-guide{padding-left:20px;margin:12px 0 16px;font-size:13px;line-height:1.8}
+.widget-guide li{margin-bottom:8px}.widget-guide a{color:var(--green);font-weight:650}
+html.widget-mode{--rose:#587365;--rose-dark:#496352;--rose-soft:#e6eee8;--bg:#f5f6f2;--paper:#fff;--line:#e4e8e2;--ink:#27332d;--muted:#808b84;--green:#587365;--green-soft:#e6eee8}
+.widget-mode,.widget-mode body{height:100%;min-height:0}
+.widget-mode #app{height:100%}
+.work-widget{height:100dvh;max-width:600px;margin:0 auto;display:flex;flex-direction:column;padding:14px 16px 12px;min-height:260px;gap:12px}
+.widget-top{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:none}
+.widget-brand{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--muted);letter-spacing:-.2px}
+.widget-brand .icon{width:20px;height:20px;color:var(--green)}
+.widget-actions{display:flex;gap:3px}.widget-actions .icon-btn{width:31px;height:31px}
+.widget-summary{flex:none;padding:6px 2px 0}
+.widget-date{font-size:12px;color:var(--muted);margin-bottom:5px}
+.widget-heading{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+.widget-heading h1{font-size:25px;letter-spacing:-1px;margin:0}.widget-count{font-size:13px;font-weight:700;color:var(--green);white-space:nowrap}
+.widget-progress{height:6px;border-radius:8px;background:#e1e7df;overflow:hidden;margin:13px 0 8px}
+.widget-progress i{display:block;height:100%;background:var(--green);border-radius:8px;transition:width .2s}
+.widget-summary-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--muted);font-size:11px}
+.widget-summary-foot .text-btn{font-size:11px;color:var(--green)}
+.widget-list-panel{min-height:0;flex:1;display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:15px;padding:10px 10px 0;box-shadow:0 6px 24px #344b3910;overflow:hidden}
+.widget-list-panel .quick-task-form{margin:0;padding:0 0 10px;gap:5px;flex:none}
+.widget-list-panel .quick-task-entry textarea{font-size:14px;padding-left:3px}.widget-list-panel .quick-task-help{font-size:10px;padding-left:3px}
+.widget-list-panel .quick-task-plus{display:none}.widget-list-panel .quick-task-add{padding:8px 10px}
+.widget-task-list{min-height:0;flex:1;overflow:auto;scrollbar-width:thin;scrollbar-color:#b7c5b8 transparent;overscroll-behavior:contain}
+.widget-task-row{gap:4px;padding:8px 0}.widget-task-row .task-check{gap:2px;flex:1;min-width:0}.widget-task-row .task-content{min-width:0}.widget-task-row .name{font-size:14px;white-space:normal;overflow-wrap:anywhere}.widget-task-row .icon-btn{width:28px;height:32px;flex:none}.widget-task-row .task-toggle{width:32px;height:36px}.widget-task-row .task-toggle-mark{width:21px;height:21px}.widget-task-row .task-toggle-mark:after{left:6px;top:2px}
+.widget-empty{display:flex;min-height:100px;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--muted);font-size:12px}.widget-empty .icon{color:var(--green);width:22px;height:22px}
+.widget-footer{display:flex;align-items:center;gap:5px;flex:none;font-size:11px;color:var(--muted);padding:0 2px}
+.widget-private{margin-left:auto}
+.widget-mode #toast{bottom:15px}
+.widget-mode .auth-wrap{padding:12px}
+.widget-mode .auth-card{padding:20px}
+@media(max-width:380px){.work-widget{padding:12px 10px;gap:10px}.widget-heading h1{font-size:23px}}
+@media(max-width:760px){.work-widget{padding-top:calc(14px + env(safe-area-inset-top,0px));padding-bottom:calc(12px + env(safe-area-inset-bottom,0px))}}
+
+/* Multi-day event lanes spanning adjacent date cells in each week. */
+.calendar.calendar-spanning{display:flex;flex-direction:column;gap:5px}
+.calendar-weekdays,.calendar-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));column-gap:3px}
+.calendar-weekdays .weekday{height:24px}
+.calendar-week{grid-template-rows:27px repeat(3,20px) 15px;row-gap:2px;position:relative;isolation:isolate}
+.calendar-week .week-cell{min-height:0;height:auto;grid-row:1 / 6;position:relative;z-index:0;padding:3px 4px;align-self:stretch;justify-self:stretch;width:100%;border:1px solid transparent;overflow:hidden}
+.calendar-week .week-cell.selected{border-color:#e7cec8}.calendar-week .week-cell.other{opacity:.44}
+.week-event{z-index:1;min-width:0;align-self:stretch;display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left;font-size:11px;font-weight:650;line-height:18px;border:0;border-radius:5px;padding:0 5px;background:var(--green-soft);color:var(--green);margin:1px 0}
+.week-event:hover{filter:brightness(.96)}.week-event.multi-day{background:#dce8de;color:#476451}
+.week-event.continues-left{border-top-left-radius:0;border-bottom-left-radius:0}.week-event.continues-right{border-top-right-radius:0;border-bottom-right-radius:0}
+.week-event.birthday,.tag.birthday{background:#f5e8d1;color:#987541}
+.week-more{grid-row:5;z-index:1;justify-self:start;text-align:left;color:var(--muted);font-size:10px;line-height:12px;padding:0 5px}
+.birthday-row{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.birthday-row:first-child{padding-top:0}.birthday-row:last-child{border-bottom:0;padding-bottom:0}
+.birthday-row .grow{min-width:0;overflow-wrap:anywhere}.birthday-row .name{font-weight:700}
+.birthday-icon{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:#f5e8d1;color:#987541;flex:none}
+.birthday-next{text-align:right;display:flex;flex-direction:column;gap:4px;white-space:nowrap;font-size:12px}
+.birthday-dday{color:var(--rose-dark);font-size:11px;font-weight:700}
+@media(max-width:760px){
+ .mobile-nav{grid-template-columns:repeat(8,minmax(0,1fr));padding-left:1px;padding-right:1px}
+ .mobile-nav .nav-btn{font-size:9px;gap:3px}
+ .mobile-nav .nav-btn .icon{width:19px;height:19px}
+ .calendar-weekdays,.calendar-week{column-gap:2px}.calendar-week{grid-template-rows:24px repeat(3,17px) 14px;row-gap:1px}
+ .calendar-week .week-cell{padding:2px}.week-event{font-size:9px;line-height:15px;padding:0 3px;margin:0}
+ .week-more{padding:0 2px;font-size:9px}
+ .birthday-row{gap:8px}.birthday-icon{width:34px;height:34px}.birthday-next{font-size:11px}
+}
