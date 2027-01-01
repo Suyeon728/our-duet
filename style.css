@@ -461,17 +461,18 @@ html.widget-mode{--rose:#587365;--rose-dark:#496352;--rose-soft:#e6eee8;--bg:#f5
  .meal-date-heading h2{font-size:15px}
 }
 
-/* Always show the delete action as text, including on touch screens. */
-.task-row>.labeled-delete,.event-row>.labeled-delete{
- display:inline-flex;align-items:center;justify-content:center;
- flex:none;width:auto;min-width:44px;height:40px;padding:0 7px;
- border-radius:8px;color:var(--rose-dark);font-size:12px;font-weight:600;
- white-space:nowrap;
-}
-.task-row>.labeled-delete:hover,.event-row>.labeled-delete:hover{
- background:#f6e7e4;color:var(--rose-dark);
-}
+/* Consistent right-edge trash icon, always visible on touch devices. */
+.record-delete{display:inline-grid;place-items:center;flex:none;box-sizing:border-box;color:var(--rose-dark);width:36px;height:36px;padding:0;border:0;border-radius:8px;background:transparent;touch-action:manipulation}
+.record-delete .icon{width:19px;height:19px}
+.record-delete:hover,.record-delete:focus-visible{background:#f6e7e4;color:var(--rose-dark)}
+.date-actions .date-delete{width:36px;height:36px;min-height:36px;padding:0;border:0;background:transparent}
+.date-actions .date-delete:hover{background:#f6e7e4}
+.modal-actions .button:last-child{flex:none}
+.modal-actions button[type=submit]{flex:1}
+.modal-actions .modal-delete{width:48px;min-width:48px;height:auto;min-height:44px;padding:0;background:#fce9e7}
+.modal-actions .modal-delete:hover{background:#f5d8d4}
 @media(max-width:760px){
- .task-row>.labeled-delete,.event-row>.labeled-delete{min-width:44px;min-height:44px;padding:0 5px}
+ .task-row>.record-delete,.meal-row>.record-delete,.workout-row>.record-delete,.birthday-row>.record-delete,.event-row>.record-delete,.tx-row>.record-delete,.trip-item-actions>.record-delete,.date-actions .date-delete{width:40px;height:40px;min-height:40px}
+ .widget-task-row>.record-delete{width:30px;height:36px;min-height:36px}
  .task-row>.tag,.record-main>.tag{flex:none}
 }

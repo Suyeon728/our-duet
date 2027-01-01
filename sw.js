@@ -1,5 +1,5 @@
 // Cache only static public app assets; never cache Supabase auth or data API responses.
-const CACHE='duet-shell-v496';
+const CACHE='duet-shell-v497';
 const SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js';
 const SHELL=['./','./index.html','./style.css','./app.js','./config.js','./manifest.webmanifest','./work-icon-192.png','./work-icon-512.png'];
 const urls=new Map(SHELL.map(p=>{let u=new URL(p,self.registration.scope);return [u.pathname,u.href]}));
