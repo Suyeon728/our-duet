@@ -11,7 +11,7 @@ function clearOldToken(){try{sessionStorage.removeItem('duet-google-tab-v1')}cat
 let taskStatuses={mytasks:'open',sharedtasks:'open'},dateStatus='wish',personalMode='tasks',workoutMonth=today().slice(0,7);
 let workoutChartDate='',selectedTripId='',homeDay='';
 let realtimePullTimer=null;
-function schedulePull(){if(realtimePullTimer!==null)return;realtimePullTimer=setTimeout(()=>{realtimePullTimer=null;void pull(true)},650)}
+function schedulePull(){if(realtimePullTimer!==null)return;realtimePullTimer=setTimeout(()=>{realtimePullTimer=null;staleSnapshots();void pull(true)},650)}
 let quickTaskDrafts={mytasks:'',sharedtasks:''},quickTaskPending=new Set(),inlineTaskEdit=null,taskRefreshDeferred=false;
 function resetTaskInputs(){quickTaskDrafts={mytasks:'',sharedtasks:''};quickTaskPending=new Set();inlineTaskEdit=null;taskRefreshDeferred=false}
 function taskPageKey(){return view==='sharedtasks'?'sharedtasks':view==='mytasks'&&personalMode==='tasks'?'mytasks':null}
@@ -46,80 +46,168 @@ function setTab(v){if(widgetMode)return;if(v==='calendar'&&view==='home'){select
 function demoLoad(){try{let saved=localStorage.getItem(demoKey);if(saved){records=JSON.parse(saved);return}}catch{}records=[];persistDemo()}
 function persistDemo(){try{localStorage.setItem(demoKey,JSON.stringify(records))}catch(e){toast('이 브라우저에 저장 공간이 부족함')}}
 // Query only records required for the active view. Imported event IDs and payloads stay unchanged.
+// Keep scoped snapshots warm. Never bypass the verified Supabase membership check.
 const cacheKey='duet-view-cache-v49:'+String(C.supabaseUrl||'');
-const CACHE_TTL=12*60*60*1000, CACHE_LIMIT=6, CACHE_BUDGET=1200000;
+const CACHE_TTL=12*60*60*1000, CACHE_LIMIT=20, CACHE_BUDGET=1800000, FRESH_MS=20000;
 let activeScope='',loadedScope=false,inflight=null,lastPull=0,snapshots={};
-function clearSnapshots(){snapshots={};try{localStorage.removeItem(cacheKey)}catch{}}
-function resetScopes(){activeScope='';loadedScope=false;inflight=null;lastPull=0;snapshots={};pullRun++}
+let scopeRequests=new Map(),snapshotRevision=0,cacheWriteTimer=null,warmTimer=null,lastWarm=0;
+function cancelCacheWork(){clearTimeout(cacheWriteTimer);cacheWriteTimer=null;clearTimeout(warmTimer);warmTimer=null;scopeRequests.clear();snapshotRevision++;lastWarm=0}
+function clearSnapshots(){cancelCacheWork();snapshots={};try{localStorage.removeItem(cacheKey)}catch{}}
+function resetScopes(){cancelCacheWork();activeScope='';loadedScope=false;inflight=null;lastPull=0;snapshots={};pullRun++}
 function restoreSnapshots(){
  snapshots={};try{let c=JSON.parse(localStorage.getItem(cacheKey)||'null');if(c?.owner===user?.id&&c.role===role&&c.scopes&&typeof c.scopes==='object')snapshots=c.scopes;else clearSnapshots()}catch{clearSnapshots()}
 }
+function persistSnapshotsSoon(){
+ if(!user||cacheWriteTimer!==null)return;
+ const owner=user.id,slot=role;
+ cacheWriteTimer=setTimeout(()=>{
+  cacheWriteTimer=null;if(!ready||user?.id!==owner||role!==slot)return;
+  try{
+   const keep=Object.entries(snapshots).filter(([,v])=>Date.now()-v.time<CACHE_TTL).sort((a,b)=>b[1].time-a[1].time).slice(0,CACHE_LIMIT);
+   const disk={};let size=0;for(const [k,v] of keep){const n=JSON.stringify(v).length;if(size+n>CACHE_BUDGET)continue;disk[k]=v;size+=n}
+   localStorage.setItem(cacheKey,JSON.stringify({owner,role:slot,scopes:disk}));
+  }catch{}
+ },120)
+}
 function remember(scope,rows){
- if(!user)return;
- try{
-  snapshots[scope]={time:Date.now(),rows};
-  const keep=Object.entries(snapshots).filter(([,v])=>Date.now()-v.time<CACHE_TTL).sort((a,b)=>b[1].time-a[1].time).slice(0,CACHE_LIMIT);
-  snapshots={};let size=0;for(const [k,v] of keep){let n=JSON.stringify(v).length;if(size+n>CACHE_BUDGET)continue;snapshots[k]=v;size+=n}
-  localStorage.setItem(cacheKey,JSON.stringify({owner:user.id,role,scopes:snapshots}))
- }catch{}
+ if(!user||!ready)return;
+ snapshots[scope]={time:Date.now(),rows,stale:false};
+ let keys=Object.keys(snapshots);if(keys.length>CACHE_LIMIT){keys.sort((a,b)=>snapshots[b].time-snapshots[a].time);for(let k of keys.slice(CACHE_LIMIT))delete snapshots[k]}
+ persistSnapshotsSoon()
 }
 function visibleRecord(r){return r&&r.data&& (r.visibility==='shared'||(r.visibility==='private'&&r.created_by===user?.id))}
-function planForView(){
+function monthEnd(m){return plusDays(shiftMonth(m,1)+'-01',-1)}
+function gridRange(m){const start=plusDays(m+'-01',-parse(m+'-01').getDay());return [start,plusDays(start,41)]}
+function planForView(target=view,options={}){
  const memo=(mode,visibility='shared')=>'and(kind.eq.memo,visibility.eq.'+visibility+',data->>mode.eq.'+mode+')';
  const myTask=memo('task','private'), joint=memo('task'), birthday=memo('birthday'), anniversary='id.eq.duet-anniversary';
  const privateEvents='and(kind.eq.event,visibility.eq.private,or(data->>mode.is.null,data->>mode.neq.workout))';
  const oldMemo='and(kind.eq.memo,visibility.eq.shared,or(data->>mode.is.null,data->>mode.not.in.(task,datewish,anniversary,google_shared,trip,birthday)))';
- const monthEnd=m=>plusDays(shiftMonth(m,1)+'-01',-1);
  const ledger=m=>['and(kind.eq.transaction,visibility.eq.shared,data->>date.lte.'+monthEnd(m)+',or(data->>date.gte.'+m+'-01,data->>repeat.eq.true))','id.eq.budget-'+m];
  const calendar=(start,end)=>'and(kind.eq.event,visibility.eq.shared,data->>date.lte.'+end+',or(data->>date.gte.'+start+',data->>endDate.gte.'+start+',data->>repeat.in.(daily,weekly,monthly,yearly)))';
- let key=view, filters=[];
+ let key=target,filters=[];
  if(widgetMode){key='widget';filters=[myTask,privateEvents]}
- else if(view==='home'){let m=homeScheduleDate().slice(0,7),lm=today().slice(0,7);key='home:'+m+':'+lm;filters=[myTask,joint,privateEvents,birthday,anniversary,calendar(m+'-01',monthEnd(m)),...ledger(lm)]}
- else if(view==='calendar'){let start=plusDays(month+'-01',-parse(month+'-01').getDay());key='calendar:'+month;filters=[calendar(start,plusDays(start,41)),birthday]}
- else if(view==='ledger'){key='ledger:'+ledgerMonth;filters=ledger(ledgerMonth)}
- else if(view==='mytasks'&&personalMode==='workouts'){key='workouts';filters=['and(kind.eq.event,visibility.eq.private,data->>mode.eq.workout)']}
- else if(view==='mytasks')filters=[myTask,privateEvents];
- else if(view==='sharedtasks')filters=[joint,oldMemo];
- else if(view==='legacy')filters=[oldMemo];
- else if(view==='dates')filters=[memo('datewish')];
- else if(view==='travel')filters=[memo('trip')];
- else if(view==='birthdays')filters=[birthday];
+ else if(target==='home'){let m=homeScheduleDate().slice(0,7),lm=today().slice(0,7);key='home:'+m+':'+lm;filters=[myTask,joint,privateEvents,birthday,anniversary,calendar(...gridRange(m)),...ledger(lm)]}
+ else if(target==='calendar'){let m=options.month||month;key='calendar:'+m;filters=[calendar(...gridRange(m)),birthday]}
+ else if(target==='ledger'){let m=options.month||ledgerMonth;key='ledger:'+m;filters=ledger(m)}
+ else if(target==='mytasks'&&(options.mode||personalMode)==='workouts'){key='workouts';filters=['and(kind.eq.event,visibility.eq.private,data->>mode.eq.workout)']}
+ else if(target==='mytasks')filters=[myTask,privateEvents];
+ else if(target==='sharedtasks')filters=[joint,oldMemo];
+ else if(target==='legacy')filters=[oldMemo];
+ else if(target==='dates')filters=[memo('datewish')];
+ else if(target==='travel')filters=[memo('trip')];
+ else if(target==='birthdays')filters=[birthday];
  else filters=[anniversary];
  return {key,filter:filters.join(',')};
+}
+// Match the same scope on the client when partitioning a home result or updating a known row.
+function scopeContains(key,r){
+ if(!visibleRecord(r))return false;
+ const d=r.data,k=r.kind,shared=r.visibility==='shared',priv=r.visibility==='private';
+ const [type,m,lm]=key.split(':');
+ const mine=(k==='memo'&&d.mode==='task'&&priv)||(k==='event'&&priv&&d.mode!=='workout');
+ const joint=k==='memo'&&shared&&d.mode==='task';
+ const birth=k==='memo'&&shared&&d.mode==='birthday';
+ const ann=r.id==='duet-anniversary';
+ const old=k==='memo'&&shared&&!['task','datewish','anniversary','google_shared','trip','birthday'].includes(d.mode);
+ function ledgerMonthHas(v){return r.id==='budget-'+v||(k==='transaction'&&shared&&d.date&&d.date<=monthEnd(v)&&(d.date>=v+'-01'||String(d.repeat)==='true'))}
+ function calendarMonthHas(v){const [start,end]=gridRange(v);return birth||(k==='event'&&shared&&d.date&&d.date<=end&&(d.date>=start||(d.endDate||'')>=start||['daily','weekly','monthly','yearly'].includes(d.repeat)))}
+ if(type==='home')return mine||joint||ann||calendarMonthHas(m)||ledgerMonthHas(lm);
+ if(type==='calendar')return calendarMonthHas(m);
+ if(type==='ledger')return ledgerMonthHas(m);
+ if(type==='widget'||type==='mytasks')return mine;
+ if(type==='workouts')return k==='event'&&priv&&d.mode==='workout';
+ if(type==='sharedtasks')return joint||old;
+ if(type==='legacy')return old;
+ if(type==='dates')return k==='memo'&&shared&&d.mode==='datewish';
+ if(type==='travel')return k==='memo'&&shared&&d.mode==='trip';
+ if(type==='birthdays')return birth;
+ return type==='settings'&&ann;
+}
+function seedHome(plan,rows){
+ if(!plan.key.startsWith('home:'))return;
+ const [,m,lm]=plan.key.split(':');
+ // The home query includes the full six-week visible calendar grid.
+ for(const key of ['mytasks','birthdays','settings','calendar:'+m,'ledger:'+lm]){
+  const subset=rows.filter(r=>scopeContains(key,r));remember(key,subset);
+  if(activeScope===key&&!loadedScope&&planForView().key===key){records=subset;loadedScope=true;lastPull=Date.now();syncLabel='공유 중';backgroundRender()}
+ }
+}
+function seedSharedTasksFromHome(rows){
+ if(snapshots.sharedtasks)return;
+ const joint=rows.filter(r=>scopeContains('sharedtasks',r));
+ remember('sharedtasks',joint);snapshots.sharedtasks.stale=true;snapshots.sharedtasks.partial=true;
 }
 function activateScope(plan){
  if(activeScope===plan.key)return;
  activeScope=plan.key;loadedScope=false;inflight=null;pullRun++;lastPull=0;records=[];
  const cached=snapshots[plan.key];
  if(cached&&Array.isArray(cached.rows)&&Date.now()-cached.time<CACHE_TTL){
-  records=cached.rows.filter(visibleRecord);loadedScope=true;syncLabel='최신 기록 확인 중';
+  records=cached.rows.filter(visibleRecord);loadedScope=true;lastPull=cached.stale?0:cached.time;
+  syncLabel=!cached.stale&&Date.now()-cached.time<FRESH_MS?'공유 중':'최신 기록 확인 중';
  }else syncLabel='불러오는 중';
+}
+function queryScope(plan,force=false){
+ const running=scopeRequests.get(plan.key);
+ if(running&&!force&&running.revision===snapshotRevision)return running.promise;
+ const revision=snapshotRevision,owner=user?.id,auth=authRun;
+ const valid=()=>ready&&user?.id===owner&&authRun===auth&&snapshotRevision===revision;
+ const request={revision,promise:null};
+ request.promise=(async()=>{
+  let all=[],from=0;
+  try{
+   for(;;){
+    const {data,error}=await db.from('duet_records').select('*').or(plan.filter).order('created_at',{ascending:true}).order('id',{ascending:true}).range(from,from+499);
+    if(error)throw error;if(!valid()||scopeRequests.get(plan.key)!==request)return null;
+    all.push(...data);if(data.length<500)break;from+=500;
+   }
+   if(!valid()||scopeRequests.get(plan.key)!==request)return null;
+   const rows=all.filter(visibleRecord);remember(plan.key,rows);seedHome(plan,rows);if(plan.key.startsWith('home:'))seedSharedTasksFromHome(rows);return rows;
+  }finally{if(scopeRequests.get(plan.key)===request)scopeRequests.delete(plan.key)}
+ })();
+ scopeRequests.set(plan.key,request);return request.promise
+}
+function scheduleWarm(force=false){
+ if(!cloud||widgetMode||!ready||!user||document.hidden||warmTimer!==null||(!force&&Date.now()-lastWarm<60000))return;
+ warmTimer=setTimeout(()=>{
+  warmTimer=null;if(!ready||!user||document.hidden)return;lastWarm=Date.now();
+  const next=[planForView('mytasks',{mode:'tasks'}),planForView('calendar'),planForView('ledger'),planForView('sharedtasks'),planForView('dates'),planForView('travel'),planForView('birthdays'),planForView('settings')];
+  if(view==='mytasks')next.push(planForView('mytasks',{mode:'workouts'}));
+  // All queries use the same RLS permissions; limit to missing/old views, avoid duplicate requests.
+  for(const plan of next){const cached=snapshots[plan.key];if(plan.key===activeScope||cached&&!cached.partial&&Date.now()-cached.time<5*60*1000)continue;void queryScope(plan).catch(()=>{})}
+ },200)
 }
 function pull(force=false){
  if(!db||!user||!ready)return Promise.resolve(false);
  const plan=planForView();
  if(activeScope!==plan.key)activateScope(plan);
  if(!force&&inflight?.key===plan.key)return inflight.promise;
+ if(!force&&loadedScope&&lastPull&&Date.now()-lastPull<FRESH_MS){scheduleWarm();return Promise.resolve(true)}
  const p=++pullRun,u=user.id;
  const current=()=>p===pullRun&&ready&&user?.id===u&&activeScope===plan.key&&planForView().key===plan.key;
  const promise=(async()=>{
   try{
-   let all=[],from=0;
-   for(;;){
-    let q=db.from('duet_records').select('*').or(plan.filter).order('created_at',{ascending:true}).order('id',{ascending:true}).range(from,from+499);
-    let {data,error}=await q;if(error)throw error;
-    if(!current())return false;
-    all.push(...data);if(data.length<500)break;from+=500;
-   }
-   if(!current())return false;
-   records=all.filter(visibleRecord);loadedScope=true;lastPull=Date.now();syncLabel='공유 중';remember(plan.key,records);backgroundRender();return true;
+   const rows=await queryScope(plan,force);
+   if(!current()||rows===null)return false;
+   records=rows;loadedScope=true;lastPull=Date.now();syncLabel='공유 중';backgroundRender();scheduleWarm();return true;
   }catch(e){if(current()){syncLabel='동기화 오류';console.warn(e.message);backgroundRender()}return false}
   finally{if(inflight?.p===p)inflight=null}
  })();
  inflight={p,key:plan.key,promise};return promise;
 }
-function afterMutation(){clearSnapshots();void pull(true)}
-function refreshVisible(){if(ready&&cloud&&!document.hidden&&Date.now()-lastPull>8000)void pull()}
+function staleSnapshots(changed=[],removed=[]){
+ // Keep the last good view instead of destroying every screen after a check or edit.
+ // Correct affected snapshots immediately using server-returned records.
+ snapshotRevision++;scopeRequests.clear();inflight=null;pullRun++;lastPull=0;
+ const ids=new Set([...removed,...changed.map(r=>r.id)]);
+ for(const [key,cached] of Object.entries(snapshots)){
+  cached.stale=true;
+  if(ids.size)cached.rows=cached.rows.filter(r=>!ids.has(r.id)).concat(changed.filter(r=>scopeContains(key,r))).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at))||String(a.id).localeCompare(String(b.id)));
+ }
+ persistSnapshotsSoon()
+}
+function afterMutation(changed=[],removed=[]){staleSnapshots(changed,removed);void pull(true)}
+function refreshVisible(){if(ready&&cloud&&!document.hidden&&Date.now()-lastPull>FRESH_MS)void pull()}
 function viewLoading(){
  let err=syncLabel==='동기화 오류';
  return '<section class="panel scope-loading" role="status"><span class="scope-spinner'+(err?' hidden':'')+'"></span><h2>'+ (err?'연결을 확인해 주세요':'불러오는 중…')+'</h2><p class="small">'+(err?'저장된 기록은 서버에 그대로 있습니다.':'필요한 기록을 불러오고 있어요.')+'</p>'+(err?'<button class="button secondary" data-act="refresh">다시 시도</button>':'')+'</section>';
@@ -131,8 +219,8 @@ let result;
 if(existing)result=await db.from('duet_records').update(values).eq('id',r.id).select().single();
 else result=await db.from('duet_records').insert({id:r.id,...values}).select().single();
 if(result.error&&(r.kind==='budget'||r.id==='duet-anniversary')&&!existing&&result.error.code==='23505')result=await db.from('duet_records').update(values).eq('id',r.id).select().single();
-if(result.error)throw result.error;if(!ready||user?.id!==savingOwner)return;let i=records.findIndex(x=>x.id===r.id);if(i<0)records.push(result.data);else records[i]=result.data;afterMutation()}
-async function deleteRecord(r){if(!cloud){records=records.filter(x=>x.id!==r.id);persistDemo();return}const deletingOwner=user?.id;let {data,error}=await db.from('duet_records').delete().eq('id',r.id).select('id');if(error)throw error;if(!data?.length)throw Error('삭제할 권한이 없거나 이미 삭제된 항목입니다.');if(!ready||user?.id!==deletingOwner)return;records=records.filter(x=>x.id!==r.id);afterMutation()}
+if(result.error)throw result.error;if(!ready||user?.id!==savingOwner)return;let i=records.findIndex(x=>x.id===r.id);if(i<0)records.push(result.data);else records[i]=result.data;afterMutation([result.data])}
+async function deleteRecord(r){if(!cloud){records=records.filter(x=>x.id!==r.id);persistDemo();return}const deletingOwner=user?.id;let {data,error}=await db.from('duet_records').delete().eq('id',r.id).select('id');if(error)throw error;if(!data?.length)throw Error('삭제할 권한이 없거나 이미 삭제된 항목입니다.');if(!ready||user?.id!==deletingOwner)return;records=records.filter(x=>x.id!==r.id);afterMutation([],[r.id])}
 function script(url){return new Promise((resolve,reject)=>{let s=document.createElement('script');s.src=url;s.crossOrigin='anonymous';s.async=true;s.onload=resolve;s.onerror=()=>reject(Error('외부 서비스를 불러오지 못했습니다.'));document.head.appendChild(s)})}
 function brand(){return '<div class="brand"><div class="brand-mark"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4m8-4v4M4 10h16m-12 5 3 3 5-5"/></svg></span></div><div><strong>Work Scheduler</strong></div></div>'}
 function authScreen(message=''){clearTimeout(sessionRetryTimer);sessionRetryTimer=null;AP.innerHTML='<div class="auth-wrap"><div class="panel auth-card">'+brand()+'<h1>로그인</h1><p class="small">등록된 계정으로 로그인해 주세요.</p><form id="auth-form"><div class="field"><label for="email">이메일</label><input id="email" name="email" type="email" autocomplete="username" required placeholder="name@example.com"></div><div class="field"><label for="password">비밀번호</label><input id="password" name="password" type="password" autocomplete="current-password" required></div><p class="error" id="auth-error">'+esc(message)+'</p><button class="button full" type="submit">로그인</button><button class="text-btn" style="display:block;margin:16px auto 0" type="button" id="forgot-password">비밀번호를 잊으셨나요?</button></form></div></div>';document.querySelector('#forgot-password').onclick=()=>forgotPassword(document.querySelector('#email').value);document.querySelector('#auth-form').onsubmit=async e=>{e.preventDefault();const f=e.target,b=f.querySelector('button');b.disabled=true;try{const {data,error}=await db.auth.signInWithPassword({email:f.email.value.trim(),password:f.password.value});if(error)throw error;await applySession(data.session)}catch(e){const err=document.querySelector('#auth-error');if(err)err.textContent=e.message||'로그인 실패'}finally{b.disabled=false}}}
@@ -175,7 +263,7 @@ async function applySession(s){
  if(!s?.user||(user&&user.id!==s.user.id))clearSnapshots();
  ready=false;resetScopes();clearInterval(syncTimer);clearTimeout(realtimePullTimer);realtimePullTimer=null;
  if(channel){db.removeChannel(channel);channel=null}
- modal=null;MR.innerHTML='';records=[];user=s?.user||null;
+ modal=null;MR.innerHTML='';records=[];user=s?.user||null;AP.innerHTML='<div class="loading"><h1>Work Scheduler</h1><p>연결 확인 중…</p></div>';
  if(!user){authScreen();return}
  let result;try{result=await db.from('duet_members').select('slot').eq('user_id',user.id).maybeSingle()}catch(e){result={error:e}}
  if(run!==authRun)return;
@@ -517,7 +605,7 @@ function tasksPage(shared=false){
  let owner=shared?'both':role,key=shared?'sharedtasks':'mytasks',status=taskStatuses[key],title=shared?'공동 할 일':'내 할 일';
  let all=shared?taskRecords().filter(r=>r.data.assignee==='both'&&r.visibility==='shared').sort(taskSort):personalItems();
  let doneOf=o=>shared?!!o.data.done:o.done,open=all.filter(o=>!doneOf(o)).length,done=all.length-open,shown=all.filter(o=>status==='all'||(status==='done'?doneOf(o):!doneOf(o)));
- return head(title,open+'개 남음 · '+done+'개 완료','add-task')+(shared?'':personalTabs())+'<div class="task-page-controls"><div class="segments">'+[['open','미완료'],['done','완료'],['all','모두']].map(([v,t])=>'<button class="seg '+(status===v?'active':'')+'" data-task-status="'+v+'">'+t+'</button>').join('')+'</div><div class="task-page-tools">'+(shared?'':'<button class="text-btn task-widget-open" data-act="widget-open" title="작은 창 열기">'+ico('window',true)+' 위젯</button>')+'<span class="tag '+(shared?'shared':'private')+'">'+(shared?'둘 다 보기':'나만 보기')+'</span></div></div><section class="panel task-panel '+owner+'">'+quickTaskComposer(key)+(shown.length?(shared?taskGroupRows(shown):personalGroupRows(shown)):empty('check',status==='done'?'완료한 할 일이 없어요.':'아직 남은 할 일이 없어요.'))+'</section>'+(shared&&oldMemos().length?'<button class="text-btn" style="margin-top:12px" data-tab="legacy">기존 메모 보기 ›</button>':'');
+ return head(title,open+'개 남음 · '+done+'개 완료','add-task')+(shared?'':personalTabs())+'<div class="task-page-controls"><div class="segments">'+[['open','미완료'],['done','완료'],['all','모두']].map(([v,t])=>'<button class="seg '+(status===v?'active':'')+'" data-task-status="'+v+'">'+t+'</button>').join('')+'</div><div class="task-page-tools">'+(shared?'':'<button class="text-btn task-widget-open" data-act="widget-open" title="작은 창 열기">'+ico('window',true)+' 위젯</button>')+'<span class="tag '+(shared?'shared':'private')+'">'+(shared?'둘 다 보기':'나만 보기')+'</span></div></div><section class="panel task-panel '+owner+'">'+quickTaskComposer(key)+(shown.length?(shared?taskGroupRows(shown):personalGroupRows(shown)):empty('check',status==='done'?'완료한 할 일이 없어요.':'아직 남은 할 일이 없어요.'))+'</section>'+(shared&&(oldMemos().length||snapshots.sharedtasks?.partial)?'<button class="text-btn" style="margin-top:12px" data-tab="legacy">기존 메모 보기 ›</button>':'');
 }
 const dateDeletePending=new Set();
 async function deleteDateWish(id){
@@ -593,7 +681,7 @@ async function saveTrip(data,original=null){
  // Guard the entire trip against conflicting edits on the two devices.
  let {data:saved,error}=await db.from('duet_records').update({data:next}).eq('id',current.id).eq('kind','memo').eq('visibility','shared').eq('data->>mode','trip').eq('data->>revision',original.data.revision).select().maybeSingle();
  if(error)throw error;if(!saved){void pull();throw tripConflict()}
- let i=records.findIndex(x=>x.id===current.id);if(i<0)records.push(saved);else records[i]=saved;afterMutation();return current.id
+ let i=records.findIndex(x=>x.id===current.id);if(i<0)records.push(saved);else records[i]=saved;afterMutation([saved]);return current.id
 }
 function itinerarySorted(r){return [...tripItems(r)].sort((a,b)=>a.date.localeCompare(b.date)||(a.time||'00:00').localeCompare(b.time||'00:00')||String(a.id).localeCompare(String(b.id)))}
 function tripRange(d){return String(d.startDate).replaceAll('-','.')+' – '+String(d.endDate).replaceAll('-','.')}
@@ -641,7 +729,7 @@ async function deleteTravel(){
  if(!confirm('“'+r.data.title+'” 여행과 '+tripItems(r).length+'개 여행 일정을 모두 삭제할까요? 두 사람의 목록에서 삭제됩니다.'))return;
  tripDeleting=true;
  try{
-  if(cloud){if(!ready||!user)throw Error('로그인이 필요합니다.');let {data,error}=await db.from('duet_records').delete().eq('id',r.id).eq('kind','memo').eq('visibility','shared').eq('data->>mode','trip').eq('data->>revision',r.data.revision).select('id');if(error)throw error;if(!data?.length){void pull();throw tripConflict()}records=records.filter(x=>x.id!==r.id);afterMutation()}
+  if(cloud){if(!ready||!user)throw Error('로그인이 필요합니다.');let {data,error}=await db.from('duet_records').delete().eq('id',r.id).eq('kind','memo').eq('visibility','shared').eq('data->>mode','trip').eq('data->>revision',r.data.revision).select('id');if(error)throw error;if(!data?.length){void pull();throw tripConflict()}records=records.filter(x=>x.id!==r.id);afterMutation([],[r.id])}
   else await deleteRecord(r);
   selectedTripId='';toast('여행을 삭제했어요.')
  }catch(e){toast(e.message||'삭제하지 못했어요.')}
@@ -743,7 +831,7 @@ function excelRecords(text){
  }catch(e){throw Error((i+1)+'번째 데이터 행: '+e.message)}})
 }
 async function saveMany(rows){if(!rows.length)return;if(!cloud){records.push(...rows.map(r=>({...r,created_by:'demo',created_at:new Date().toISOString()})));persistDemo();return}if(!ready||!user)throw Error('로그인이 필요합니다.');
- let owner=user.id;let {data,error}=await db.from('duet_records').insert(rows).select();if(error)throw error;if(user?.id===owner){const returned=new Set(data.map(r=>r.id));records=records.filter(r=>!returned.has(r.id)).concat(data);afterMutation()}
+ let owner=user.id;let {data,error}=await db.from('duet_records').insert(rows).select();if(error)throw error;if(user?.id===owner){const returned=new Set(data.map(r=>r.id));records=records.filter(r=>!returned.has(r.id)).concat(data);afterMutation(data)}
 }
 function excelImport(){modalShow('엑셀 내역 붙여넣기','<p class="small" style="margin-bottom:15px">엑셀에서 행을 복사해 붙여넣으세요. 날짜와 금액은 필수이고 내용은 비워도 됩니다. 수입은 결제수단을 비워두세요. 구분을 비워두면 지출입니다. 아래 열 순서로 붙여넣으세요. 기존 날짜부터 시작하는 형식도 사용할 수 있어요.</p><div class="box" style="background:var(--bg);padding:10px;border-radius:9px;margin-bottom:12px;font-size:12px">구분　카테고리　날짜　결제수단　내용　금액</div>'+textarea('엑셀 복사 내용','excel','','엑셀에서 복사한 셀을 여기에 붙여넣기'),async fd=>{let rows=excelRecords(String(fd.get('excel')||''));if(!confirm(rows.length+'건을 공동 가계부에 새로 추가할까요?'))throw Error('등록을 취소했습니다.');await saveMany(rows);ledgerMonth=rows[0].data.date.slice(0,7)})}
 function excelCell(v){let x=String(v??'').replace(/[\t\r\n]/g,' ');return /^\s*[=+@-]/.test(x)?"'"+x:x}
