@@ -375,3 +375,25 @@ html.widget-mode{--rose:#587365;--rose-dark:#496352;--rose-soft:#e6eee8;--bg:#f5
 .scope-spinner.hidden{display:none}
 @keyframes scope-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.scope-spinner{animation:none}}
+/* Keep date navigation usable while an entirely new month is being fetched. */
+.calendar-pending{position:relative}
+.calendar-pending-note{position:absolute;z-index:3;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;gap:9px;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:var(--paper);box-shadow:0 4px 18px #342c2912;color:var(--muted);font-size:12px;white-space:nowrap;pointer-events:none}
+.calendar-pending-note .scope-spinner{width:16px;height:16px}
+.calendar-pending-note .text-btn{pointer-events:auto}
+
+/* Personal meal planning, matching the existing task and workout cards. */
+.meal-date-nav{display:flex;align-items:center;gap:8px;margin:0 0 16px}
+.meal-date-field{display:flex;align-items:center;gap:10px;flex:1;min-width:0;justify-content:center;flex-wrap:wrap}
+.meal-date-field strong{font-size:16px;white-space:nowrap}
+.meal-date-field input{background:var(--paper);border:1px solid var(--line);border-radius:9px;color:var(--muted);font:inherit;padding:7px 8px;max-width:100%;min-width:0}
+.meal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+.meal-card{min-width:0}
+.meal-card .section-head{padding-bottom:9px}
+.meal-row{display:flex;align-items:flex-start;gap:10px;padding:13px 0;border-top:1px solid var(--line)}
+.meal-row-content{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.meal-row-content strong{font-size:14px;font-weight:600;line-height:1.6}
+.meal-row-content p{font-size:12px;color:var(--muted);margin:4px 0 0;line-height:1.5}
+.meal-check{accent-color:var(--rose);height:19px;width:19px;flex:none;margin:4px 0 0;cursor:pointer}
+.meal-done .meal-row-content strong{color:var(--muted);text-decoration:line-through}
+.meal-empty{padding:13px 0 7px}
+@media(max-width:760px){.meal-grid{grid-template-columns:1fr;gap:10px}.meal-date-nav{gap:5px}.meal-date-field{gap:5px}.meal-date-field strong{font-size:13px}.meal-date-field input{font-size:12px;padding:5px}.meal-date-nav>.button{padding:8px 11px}.meal-date-nav>.arrow{flex:none}}

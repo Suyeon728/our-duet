@@ -9,7 +9,7 @@ let db=null, user=null, role='wife', records=[], view=widgetMode?'mytasks':'home
 let recoveryMode=false,sessionRetryTimer=null,retryingSession=false;
 function clearOldToken(){try{sessionStorage.removeItem('duet-google-tab-v1')}catch{}}
 let taskStatuses={mytasks:'open',sharedtasks:'open'},dateStatus='wish',personalMode='tasks',workoutMonth=today().slice(0,7);
-let workoutChartDate='',selectedTripId='',homeDay='';
+let workoutChartDate='',selectedTripId='',homeDay='',mealDay=today();
 let realtimePullTimer=null;
 function schedulePull(){if(realtimePullTimer!==null)return;realtimePullTimer=setTimeout(()=>{realtimePullTimer=null;staleSnapshots();void pull(true)},650)}
 let quickTaskDrafts={mytasks:'',sharedtasks:''},quickTaskPending=new Set(),inlineTaskEdit=null,taskRefreshDeferred=false;
@@ -42,7 +42,7 @@ function cls(r){return r.source==='birthday'?'birthday':r.visibility==='private'
 function homeScheduleDate(){return homeDay||today()}
 function homeDateSet(date){homeDay=date===today()?'':date}
 function moveHomeDate(step){homeDateSet(step===0?today():plusDays(homeScheduleDate(),step));render()}
-function setTab(v){if(widgetMode)return;if(v==='calendar'&&view==='home'){selected=homeScheduleDate();month=selected.slice(0,7)}view=v;if(v==='home')homeDay='';if(v==='travel')selectedTripId='';if(v==='mytasks')personalMode='tasks';render();window.scrollTo(0,0)}
+function setTab(v){if(widgetMode)return;if(v==='calendar'&&view==='home'){selected=homeScheduleDate();month=selected.slice(0,7)}view=v;if(v==='home')homeDay='';if(v==='travel')selectedTripId='';if(v==='mytasks')personalMode='tasks';render();if(v==='mytasks')scheduleWarm(true);window.scrollTo(0,0)}
 function demoLoad(){try{let saved=localStorage.getItem(demoKey);if(saved){records=JSON.parse(saved);return}}catch{}records=[];persistDemo()}
 function persistDemo(){try{localStorage.setItem(demoKey,JSON.stringify(records))}catch(e){toast('이 브라우저에 저장 공간이 부족함')}}
 // Query only records required for the active view. Imported event IDs and payloads stay unchanged.
@@ -50,8 +50,8 @@ function persistDemo(){try{localStorage.setItem(demoKey,JSON.stringify(records))
 const cacheKey='duet-view-cache-v49:'+String(C.supabaseUrl||'');
 const CACHE_TTL=12*60*60*1000, CACHE_LIMIT=20, CACHE_BUDGET=1800000, FRESH_MS=20000;
 let activeScope='',loadedScope=false,inflight=null,lastPull=0,snapshots={};
-let scopeRequests=new Map(),snapshotRevision=0,cacheWriteTimer=null,warmTimer=null,lastWarm=0;
-function cancelCacheWork(){clearTimeout(cacheWriteTimer);cacheWriteTimer=null;clearTimeout(warmTimer);warmTimer=null;scopeRequests.clear();snapshotRevision++;lastWarm=0}
+let scopeRequests=new Map(),snapshotRevision=0,cacheWriteTimer=null,warmTimer=null,calendarWarmTimer=null,lastWarm=0;
+function cancelCacheWork(){clearTimeout(cacheWriteTimer);cacheWriteTimer=null;clearTimeout(warmTimer);warmTimer=null;clearTimeout(calendarWarmTimer);calendarWarmTimer=null;scopeRequests.clear();snapshotRevision++;lastWarm=0}
 function clearSnapshots(){cancelCacheWork();snapshots={};try{localStorage.removeItem(cacheKey)}catch{}}
 function resetScopes(){cancelCacheWork();activeScope='';loadedScope=false;inflight=null;lastPull=0;snapshots={};pullRun++}
 function restoreSnapshots(){
@@ -76,20 +76,26 @@ function remember(scope,rows){
  persistSnapshotsSoon()
 }
 function visibleRecord(r){return r&&r.data&& (r.visibility==='shared'||(r.visibility==='private'&&r.created_by===user?.id))}
-function monthEnd(m){return plusDays(shiftMonth(m,1)+'-01',-1)}
-function gridRange(m){const start=plusDays(m+'-01',-parse(m+'-01').getDay());return [start,plusDays(start,41)]}
+const monthRanges=new Map(),monthEnds=new Map();
+function monthEnd(m){if(!monthEnds.has(m))monthEnds.set(m,plusDays(shiftMonth(m,1)+'-01',-1));return monthEnds.get(m)}
+function gridRange(m){if(!monthRanges.has(m)){const start=plusDays(m+'-01',-parse(m+'-01').getDay());monthRanges.set(m,[start,plusDays(start,41)])}return monthRanges.get(m)}
+// Small sliding window, not the entire calendar history. Each month receives its
+// own exact and reusable cache (including the leading and trailing week cells).
+function monthWindow(center,radius){return Array.from({length:radius*2+1},(_,i)=>shiftMonth(center,i-radius))}
+function calendarWindowRange(months){return [gridRange(months[0])[0],gridRange(months.at(-1))[1]]}
 function planForView(target=view,options={}){
  const memo=(mode,visibility='shared')=>'and(kind.eq.memo,visibility.eq.'+visibility+',data->>mode.eq.'+mode+')';
  const myTask=memo('task','private'), joint=memo('task'), birthday=memo('birthday'), anniversary='id.eq.duet-anniversary';
- const privateEvents='and(kind.eq.event,visibility.eq.private,or(data->>mode.is.null,data->>mode.neq.workout))';
+ const privateEvents='and(kind.eq.event,visibility.eq.private,or(data->>mode.is.null,data->>mode.not.in.(workout,mealplan)))';
  const oldMemo='and(kind.eq.memo,visibility.eq.shared,or(data->>mode.is.null,data->>mode.not.in.(task,datewish,anniversary,google_shared,trip,birthday)))';
  const ledger=m=>['and(kind.eq.transaction,visibility.eq.shared,data->>date.lte.'+monthEnd(m)+',or(data->>date.gte.'+m+'-01,data->>repeat.eq.true))','id.eq.budget-'+m];
  const calendar=(start,end)=>'and(kind.eq.event,visibility.eq.shared,data->>date.lte.'+end+',or(data->>date.gte.'+start+',data->>endDate.gte.'+start+',data->>repeat.in.(daily,weekly,monthly,yearly)))';
- let key=target,filters=[];
+ let key=target,filters=[],calendarMonths=[];
  if(widgetMode){key='widget';filters=[myTask,privateEvents]}
- else if(target==='home'){let m=homeScheduleDate().slice(0,7),lm=today().slice(0,7);key='home:'+m+':'+lm;filters=[myTask,joint,privateEvents,birthday,anniversary,calendar(...gridRange(m)),...ledger(lm)]}
- else if(target==='calendar'){let m=options.month||month;key='calendar:'+m;filters=[calendar(...gridRange(m)),birthday]}
+ else if(target==='home'){let m=homeScheduleDate().slice(0,7),lm=today().slice(0,7);key='home:'+m+':'+lm;calendarMonths=monthWindow(m,1);filters=[myTask,joint,privateEvents,birthday,anniversary,calendar(...calendarWindowRange(calendarMonths)),...ledger(lm)]}
+ else if(target==='calendar'){let m=options.month||month;key='calendar:'+m;calendarMonths=options.months||monthWindow(m,2);filters=[calendar(...calendarWindowRange(calendarMonths)),birthday]}
  else if(target==='ledger'){let m=options.month||ledgerMonth;key='ledger:'+m;filters=ledger(m)}
+ else if(target==='mytasks'&&(options.mode||personalMode)==='meals'){let m=options.month||mealDay.slice(0,7);key='meals:'+m;filters=['and(kind.eq.event,visibility.eq.private,data->>mode.eq.mealplan,data->>mealDate.gte.'+m+'-01,data->>mealDate.lte.'+monthEnd(m)+')']}
  else if(target==='mytasks'&&(options.mode||personalMode)==='workouts'){key='workouts';filters=['and(kind.eq.event,visibility.eq.private,data->>mode.eq.workout)']}
  else if(target==='mytasks')filters=[myTask,privateEvents];
  else if(target==='sharedtasks')filters=[joint,oldMemo];
@@ -98,14 +104,14 @@ function planForView(target=view,options={}){
  else if(target==='travel')filters=[memo('trip')];
  else if(target==='birthdays')filters=[birthday];
  else filters=[anniversary];
- return {key,filter:filters.join(',')};
+ return {key,filter:filters.join(','),calendarMonths};
 }
 // Match the same scope on the client when partitioning a home result or updating a known row.
 function scopeContains(key,r){
  if(!visibleRecord(r))return false;
  const d=r.data,k=r.kind,shared=r.visibility==='shared',priv=r.visibility==='private';
  const [type,m,lm]=key.split(':');
- const mine=(k==='memo'&&d.mode==='task'&&priv)||(k==='event'&&priv&&d.mode!=='workout');
+ const mine=(k==='memo'&&d.mode==='task'&&priv)||(k==='event'&&priv&&!['workout','mealplan'].includes(d.mode));
  const joint=k==='memo'&&shared&&d.mode==='task';
  const birth=k==='memo'&&shared&&d.mode==='birthday';
  const ann=r.id==='duet-anniversary';
@@ -117,6 +123,7 @@ function scopeContains(key,r){
  if(type==='ledger')return ledgerMonthHas(m);
  if(type==='widget'||type==='mytasks')return mine;
  if(type==='workouts')return k==='event'&&priv&&d.mode==='workout';
+ if(type==='meals')return k==='event'&&priv&&d.mode==='mealplan'&&d.mealDate&&d.mealDate.slice(0,7)===m;
  if(type==='sharedtasks')return joint||old;
  if(type==='legacy')return old;
  if(type==='dates')return k==='memo'&&shared&&d.mode==='datewish';
@@ -124,11 +131,20 @@ function scopeContains(key,r){
  if(type==='birthdays')return birth;
  return type==='settings'&&ann;
 }
+function seedCalendar(plan,rows){
+ for(const m of plan.calendarMonths||[]){
+  const key='calendar:'+m,subset=rows.filter(r=>scopeContains(key,r));
+  remember(key,subset);
+  // If the user opened a month while its prefetch was already in progress,
+  // paint it as soon as this shared query finishes.
+  if(activeScope===key&&!loadedScope&&planForView().key===key){records=subset;loadedScope=true;lastPull=Date.now();syncLabel='공유 중';backgroundRender()}
+ }
+}
 function seedHome(plan,rows){
  if(!plan.key.startsWith('home:'))return;
  const [,m,lm]=plan.key.split(':');
  // The home query includes the full six-week visible calendar grid.
- for(const key of ['mytasks','birthdays','settings','calendar:'+m,'ledger:'+lm]){
+ for(const key of ['mytasks','birthdays','settings','ledger:'+lm]){
   const subset=rows.filter(r=>scopeContains(key,r));remember(key,subset);
   if(activeScope===key&&!loadedScope&&planForView().key===key){records=subset;loadedScope=true;lastPull=Date.now();syncLabel='공유 중';backgroundRender()}
  }
@@ -150,9 +166,15 @@ function activateScope(plan){
 function queryScope(plan,force=false){
  const running=scopeRequests.get(plan.key);
  if(running&&!force&&running.revision===snapshotRevision)return running.promise;
+ if(!force&&plan.key.startsWith('calendar:')){
+  const m=plan.key.slice(9);
+  for(const req of scopeRequests.values())if(req.revision===snapshotRevision&&req.calendarMonths.includes(m)){
+   return req.promise.then(rows=>rows===null?null:(snapshots[plan.key]?.rows||null))
+  }
+ }
  const revision=snapshotRevision,owner=user?.id,auth=authRun;
  const valid=()=>ready&&user?.id===owner&&authRun===auth&&snapshotRevision===revision;
- const request={revision,promise:null};
+ const request={revision,promise:null,calendarMonths:plan.calendarMonths||[]};
  request.promise=(async()=>{
   let all=[],from=0;
   try{
@@ -162,7 +184,11 @@ function queryScope(plan,force=false){
     all.push(...data);if(data.length<500)break;from+=500;
    }
    if(!valid()||scopeRequests.get(plan.key)!==request)return null;
-   const rows=all.filter(visibleRecord);remember(plan.key,rows);seedHome(plan,rows);if(plan.key.startsWith('home:'))seedSharedTasksFromHome(rows);return rows;
+   const rows=all.filter(visibleRecord);
+   const scoped=plan.calendarMonths.length?rows.filter(r=>scopeContains(plan.key,r)):rows;
+   remember(plan.key,scoped);seedCalendar(plan,rows);seedHome(plan,scoped);
+   if(plan.key.startsWith('home:'))seedSharedTasksFromHome(scoped);
+   return scoped;
   }finally{if(scopeRequests.get(plan.key)===request)scopeRequests.delete(plan.key)}
  })();
  scopeRequests.set(plan.key,request);return request.promise
@@ -172,24 +198,35 @@ function scheduleWarm(force=false){
  warmTimer=setTimeout(()=>{
   warmTimer=null;if(!ready||!user||document.hidden)return;lastWarm=Date.now();
   const next=[planForView('mytasks',{mode:'tasks'}),planForView('calendar'),planForView('ledger'),planForView('sharedtasks'),planForView('dates'),planForView('travel'),planForView('birthdays'),planForView('settings')];
-  if(view==='mytasks')next.push(planForView('mytasks',{mode:'workouts'}));
+  if(view==='mytasks')next.push(planForView('mytasks',{mode:'workouts'}),planForView('mytasks',{mode:'meals'}));
   // All queries use the same RLS permissions; limit to missing/old views, avoid duplicate requests.
   for(const plan of next){const cached=snapshots[plan.key];if(plan.key===activeScope||cached&&!cached.partial&&Date.now()-cached.time<5*60*1000)continue;void queryScope(plan).catch(()=>{})}
  },200)
+}
+function scheduleCalendarWarm(){
+ if(!cloud||widgetMode||!ready||!user||document.hidden||view!=='calendar'||calendarWarmTimer!==null)return;
+ calendarWarmTimer=setTimeout(()=>{
+  calendarWarmTimer=null;if(!ready||!user||document.hidden||view!=='calendar')return;
+  const missing=monthWindow(month,2).filter(m=>{
+   const key='calendar:'+m,cached=snapshots[key];
+   return !(cached&&Date.now()-cached.time<CACHE_TTL)&&![...scopeRequests.values()].some(r=>r.revision===snapshotRevision&&r.calendarMonths.includes(m))
+  });
+  if(missing.length)void queryScope(planForView('calendar',{month:missing[0],months:missing})).catch(()=>{});
+ },100)
 }
 function pull(force=false){
  if(!db||!user||!ready)return Promise.resolve(false);
  const plan=planForView();
  if(activeScope!==plan.key)activateScope(plan);
  if(!force&&inflight?.key===plan.key)return inflight.promise;
- if(!force&&loadedScope&&lastPull&&Date.now()-lastPull<FRESH_MS){scheduleWarm();return Promise.resolve(true)}
+ if(!force&&loadedScope&&lastPull&&Date.now()-lastPull<FRESH_MS){scheduleWarm();scheduleCalendarWarm();return Promise.resolve(true)}
  const p=++pullRun,u=user.id;
  const current=()=>p===pullRun&&ready&&user?.id===u&&activeScope===plan.key&&planForView().key===plan.key;
  const promise=(async()=>{
   try{
    const rows=await queryScope(plan,force);
    if(!current()||rows===null)return false;
-   records=rows;loadedScope=true;lastPull=Date.now();syncLabel='공유 중';backgroundRender();scheduleWarm();return true;
+   records=rows;loadedScope=true;lastPull=Date.now();syncLabel='공유 중';backgroundRender();scheduleWarm();scheduleCalendarWarm();return true;
   }catch(e){if(current()){syncLabel='동기화 오류';console.warn(e.message);backgroundRender()}return false}
   finally{if(inflight?.p===p)inflight=null}
  })();
@@ -269,7 +306,7 @@ async function applySession(s){
  if(run!==authRun)return;
  const {data,error}=result||{};if(error){sessionRetryScreen();return}
  if(!data){clearSnapshots();await db.auth.signOut({scope:'local'});authScreen('허용된 계정이 아닙니다. 관리자에게 계정 등록을 요청하세요.');return}
- role=data.slot;taskStatuses={mytasks:'open',sharedtasks:'open'};personalMode='tasks';workoutMonth=today().slice(0,7);workoutChartDate='';
+ role=data.slot;taskStatuses={mytasks:'open',sharedtasks:'open'};personalMode='tasks';workoutMonth=today().slice(0,7);workoutChartDate='';mealDay=today();
  restoreSnapshots();ready=true;render();
  channel=db.channel('duet-changes').on('postgres_changes',{event:'*',schema:'public',table:'duet_records'},schedulePull).subscribe();
  syncTimer=setInterval(refreshVisible,60000);
@@ -280,7 +317,7 @@ function taskRecords(){return rkind('memo').filter(r=>r.data.mode==='task'&&((r.
 function isWorkout(r){return r.kind==='event'&&r.data?.mode==='workout'}
 function isOwnWorkout(r){return isWorkout(r)&&r.visibility==='private'&&r.data.assignee===role&&isMine(r)}
 function workoutRecords(){return rkind('event').filter(isOwnWorkout)}
-function isPrivateSchedule(r){return r.kind==='event'&&!isWorkout(r)&&r.visibility==='private'&&isMine(r)}
+function isPrivateSchedule(r){return r.kind==='event'&&!isWorkout(r)&&!isMealPlan(r)&&r.visibility==='private'&&isMine(r)}
 function recurringSchedule(r){return r.data.repeat&&r.data.repeat!=='none'}
 function eventDone(r,d){if(!isPrivateSchedule(r))return false;return recurringSchedule(r)?(r.data.doneDates||[]).includes(d):!!r.data.done}
 function completedEventData(r,d,checked){
@@ -443,6 +480,11 @@ function calendarWeek(days){
  const more=overflow.map((count,i)=>count?'<button type="button" class="week-more" style="grid-column:'+(i+1)+';grid-row:5" data-date="'+days[i]+'" aria-label="'+esc(dateLabel(days[i])+' 일정 '+count+'개 더 보기')+'">+'+count+'</button>':'').join('');
  return '<div class="calendar-week">'+cells+bars+more+'</div>';
 }
+function calendarPending(){
+ const [start]=gridRange(month),days=Array.from({length:42},(_,i)=>plusDays(start,i)),err=syncLabel==='동기화 오류';
+ const weeks=Array.from({length:6},(_,w)=>'<div class="calendar-week">'+days.slice(w*7,w*7+7).map((d,i)=>'<button type="button" style="grid-column:'+(i+1)+';grid-row:1 / 6" class="cell week-cell '+(d.slice(0,7)!==month?'other ':'')+(d===today()?'today ':'')+(d===selected?'selected':'')+'" data-date="'+d+'" aria-label="'+esc(dateLabel(d))+'"><span class="cell-num">'+Number(d.slice(8))+'</span></button>').join('')+'</div>').join('');
+ return head('일정','우리의 공동 캘린더')+'<section class="panel calendar-panel"><div class="calendar-head">'+monthNav(month,'cal')+'<button class="button secondary" data-act="today">오늘</button></div><div class="calendar calendar-spanning calendar-pending" aria-busy="'+(!err)+'"><div class="calendar-weekdays">'+['일','월','화','수','목','금','토'].map(x=>'<div class="weekday">'+x+'</div>').join('')+'</div>'+weeks+'<div class="calendar-pending-note" role="status">'+(err?'<span>일정을 가져오지 못했어요.</span><button class="text-btn" data-act="refresh">다시 시도</button>':'<span class="scope-spinner"></span><span>일정 불러오는 중…</span>')+'</div></div></section>'
+}
 function calendar(){
  let first=month+'-01',start=plusDays(first,-parse(first).getDay()),days=Array.from({length:42},(_,i)=>plusDays(start,i)),dayEvents=eventsOn(selected);
  return head('일정','우리의 공동 캘린더','add-event')+'<section class="panel calendar-panel"><div class="calendar-head">'+monthNav(month,'cal')+'<button class="button secondary" data-act="today">오늘</button></div><div class="calendar calendar-spanning"><div class="calendar-weekdays">'+['일','월','화','수','목','금','토'].map(x=>'<div class="weekday">'+x+'</div>').join('')+'</div>'+Array.from({length:6},(_,i)=>calendarWeek(days.slice(i*7,i*7+7))).join('')+'</div></section><section class="panel day-detail"><div class="section-head"><h2>'+dateLabel(selected)+'</h2><button class="text-btn" data-act="add-event">+ 공동 일정</button></div>'+(dayEvents.length?dayEvents.map(r=>eventRow(r,selected,false)).join(''):empty('calendar','이날 등록된 일정이 없어요.'))+'</section>'
@@ -566,7 +608,7 @@ function personalRow(o){
  return '<div class="task-row '+(done?'done':'')+'"><div class="task-check">'+taskToggle(r,done,occurrence)+'<div class="task-content">'+inlineTaskTitle(r)+'<span class="meta">'+esc(done?dateLabel(d)+' · 완료':taskDue(d))+(r.data.notes?' · '+esc(r.data.notes.slice(0,58)):'')+(recurringSchedule(r)?' · 기존 반복 일정':'')+'</span></div></div><span class="tag private">내 개인</span><button class="icon-btn" data-action="edit" data-id="'+esc(r.id)+'" aria-label="편집">'+ico('edit',true)+'</button></div>'
 }
 function personalGroupRows(rows){let group={};for(let o of rows)(group[o.d]||=[]).push(o);return Object.keys(group).sort().map(d=>'<div class="task-date-group"><div class="group-label">'+esc(dateLabel(d)+(d===today()?' · 오늘':''))+'</div>'+group[d].map(personalRow).join('')+'</div>').join('')}
-function personalTabs(){return '<div class="personal-tabs" aria-label="개인 관리 메뉴">'+[['tasks','할 일'],['workouts','운동 기록']].map(([v,t])=>'<button class="personal-tab '+(personalMode===v?'active':'')+'" aria-pressed="'+(personalMode===v)+'" data-personal-mode="'+v+'">'+esc(t)+'</button>').join('')+'</div>'}
+function personalTabs(){return '<div class="personal-tabs" aria-label="개인 관리 메뉴">'+[['tasks','할 일'],['workouts','운동 기록'],['meals','식단 계획']].map(([v,t])=>'<button class="personal-tab '+(personalMode===v?'active':'')+'" aria-pressed="'+(personalMode===v)+'" data-personal-mode="'+v+'">'+esc(t)+'</button>').join('')+'</div>'}
 function workoutEntries(m){return workoutRecords().filter(r=>String(r.data.date||'').slice(0,7)===m).sort((a,b)=>String(b.data.date).localeCompare(String(a.data.date))||String(b.created_at||'').localeCompare(String(a.created_at||'')))}
 function workoutStats(rows){return {days:new Set(rows.map(r=>r.data.date)).size,count:rows.length,minutes:rows.reduce((n,r)=>n+(Number(r.data.minutes)||0),0)}}
 function workoutRow(r){let d=r.data;return '<div class="workout-row"><div class="workout-symbol">'+ico('check',true)+'</div><div class="workout-content"><strong>'+esc(d.title)+'</strong>'+(d.minutes?'<div class="workout-metrics"><span>'+esc(d.minutes)+'분</span></div>':'')+(d.notes?'<p class="workout-note">'+esc(d.notes)+'</p>':'')+'</div><button class="icon-btn" data-action="edit" data-id="'+esc(r.id)+'" aria-label="운동 기록 편집">'+ico('edit',true)+'</button></div>'}
@@ -600,8 +642,44 @@ function restoreWorkoutGraph(scrollBefore){
  if(selected&&graph.clientWidth<graph.scrollWidth)graph.scrollLeft=Math.max(0,selected.offsetLeft-graph.clientWidth/2+selected.offsetWidth/2)
 }
 function workoutsPage(){let rows=workoutEntries(workoutMonth),s=workoutStats(rows),groups=new Map();for(let r of rows){let d=r.data.date;if(!groups.has(d))groups.set(d,[]);groups.get(d).push(r)}return head('운동 기록',names[role]+'의 운동 기록 · 나만 보기','add-workout')+personalTabs()+'<div class="workout-toolbar">'+monthNav(workoutMonth,'workout')+'<button class="button secondary" data-act="workout-current">이번 달</button></div><div class="workout-summary"><div class="panel"><p class="small">운동한 날</p><strong>'+s.days+'일</strong></div><div class="panel"><p class="small">운동 기록</p><strong>'+s.count+'건</strong></div><div class="panel"><p class="small">기록 시간</p><strong>'+s.minutes+'분</strong></div></div><div class="workout-days">'+(rows.length?[...groups].map(([d,items])=>'<section class="panel workout-day"><div class="section-head"><h2>'+esc(dateLabel(d)+(d===today()?' · 오늘':''))+'</h2><span class="small">'+items.length+'종목</span></div>'+items.map(workoutRow).join('')+'</section>').join(''):'<section class="panel">'+empty('check','이번 달 운동 기록이 없어요.')+'<button class="button full" data-act="add-workout">운동 기록 추가</button></section>')+'</div>'+workoutGraph(rows,workoutMonth)}
+const mealTypes=[['breakfast','아침'],['lunch','점심'],['dinner','저녁'],['snack','간식']];
+function isMealPlan(r){return r.kind==='event'&&r.data?.mode==='mealplan'}
+function ownMealPlan(r){return isMealPlan(r)&&r.visibility==='private'&&isMine(r)&&r.data.assignee===role}
+function mealRecords(){return rkind('event').filter(ownMealPlan)}
+function mealDayLabel(d){return dateLabel(d)+(d===today()?' · 오늘':'')}
+function mealDayNav(){
+ return '<div class="meal-date-nav"><button type="button" class="arrow" data-act="meal-prev" aria-label="이전 날">‹</button><div class="meal-date-field"><strong>'+esc(mealDayLabel(mealDay))+'</strong><input type="date" data-meal-day value="'+esc(mealDay)+'" aria-label="식단 날짜 선택"></div><button type="button" class="arrow" data-act="meal-next" aria-label="다음 날">›</button><button class="button secondary" data-act="meal-today">오늘</button></div>';
+}
+function mealPlanRow(r){
+ const d=r.data;
+ return '<div class="meal-row'+(d.done?' meal-done':'')+'"><input type="checkbox" class="meal-check" data-meal-check="'+esc(r.id)+'" aria-label="'+esc(d.title)+' 완료" '+(d.done?'checked':'')+'><div class="meal-row-content"><strong>'+esc(d.title)+'</strong>'+(d.notes?'<p>'+esc(d.notes)+'</p>':'')+'</div><button class="icon-btn" data-action="edit" data-id="'+esc(r.id)+'" aria-label="식단 편집">'+ico('edit',true)+'</button></div>'
+}
+function mealPlanPage(){
+ const rows=mealRecords().filter(r=>r.data.mealDate===mealDay);
+ return head('식단 계획','나만 보기','add-meal')+personalTabs()+mealDayNav()+'<div class="meal-grid">'+mealTypes.map(([type,label])=>{
+  const meals=rows.filter(r=>r.data.meal===type).sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
+  return '<section class="panel meal-card"><div class="section-head"><h2>'+esc(label)+'</h2><button class="text-btn" type="button" data-meal-add="'+type+'" aria-label="'+esc(label)+' 식단 추가">+ 추가</button></div>'+(meals.length?meals.map(mealPlanRow).join(''):'<p class="small meal-empty">등록된 식단이 없어요.</p>')+'</section>'
+ }).join('')+'</div>'
+}
+function mealPlanEditor(r=null,meal='breakfast'){
+ if(r&&!ownMealPlan(r)){toast('본인 식단만 편집할 수 있어요.');return}
+ const d=r?.data||{};
+ modalShow(r?'식단 편집':'식단 계획 추가',field('날짜','mealDate','date',d.mealDate||mealDay,'required')+select('끼니','meal',mealTypes,d.meal||meal)+textarea('식단','title',d.title||'','먹을 음식이나 메뉴')+textarea('메모 (선택)','notes',d.notes||'','준비할 것 등')+(r?checked('완료','done',d.done):''),async fd=>{
+  const date=String(fd.get('mealDate')||''),type=String(fd.get('meal')||''),title=String(fd.get('title')||'').trim(),notes=String(fd.get('notes')||'').trim();
+  if(!isDateKey(date))throw Error('날짜를 확인해 주세요.');
+  if(!mealTypes.some(([k])=>k===type))throw Error('끼니를 선택해 주세요.');
+  if(!title||title.length>1000)throw Error('식단을 1~1,000자 이내로 입력해 주세요.');
+  if(notes.length>2000)throw Error('메모는 2,000자 이내로 입력해 주세요.');
+  // Use mealDate (not event.date) so previously installed task widgets never
+  // interpret this private meal record as an unfinished personal schedule.
+  await saveRecord({id:r?.id||uid(),kind:'event',visibility:'private',data:{mode:'mealplan',assignee:role,mealDate:date,meal:type,title,notes,done:fd.has('done')}});
+  view='mytasks';personalMode='meals';mealDay=date;
+ },r)
+}
+
 function tasksPage(shared=false){
  if(!shared&&personalMode==='workouts')return workoutsPage();
+ if(!shared&&personalMode==='meals')return mealPlanPage();
  let owner=shared?'both':role,key=shared?'sharedtasks':'mytasks',status=taskStatuses[key],title=shared?'공동 할 일':'내 할 일';
  let all=shared?taskRecords().filter(r=>r.data.assignee==='both'&&r.visibility==='shared').sort(taskSort):personalItems();
  let doneOf=o=>shared?!!o.data.done:o.done,open=all.filter(o=>!doneOf(o)).length,done=all.length-open,shown=all.filter(o=>status==='all'||(status==='done'?doneOf(o):!doneOf(o)));
@@ -622,7 +700,7 @@ function dates(){
  return head('데이트','함께 가고 싶은 곳')+'<div class="date-toolbar"><div class="segments">'+[['wish','가고 싶은 곳'],['visited','다녀온 곳'],['all','전체']].map(([v,t])=>'<button data-date-status="'+v+'" class="seg '+(dateStatus===v?'active':'')+'">'+t+'</button>').join('')+'</div><button class="button date-add" type="button" data-act="add-datewish">'+ico('plus',true)+' 장소 추가</button></div>'+(rs.length?'<section class="panel date-list"><div class="date-list-head"><span>분류</span><span>장소</span><span>주소</span><span>메모</span><span>방문</span><span>관리</span></div>'+rs.map(r=>{let d=r.data,pending=dateDeletePending.has(r.id);return '<div class="date-list-row '+(d.visited?'visited':'')+'"><div class="date-cat"><span class="tag shared">'+esc(d.category||'기타')+'</span></div><div class="date-place">'+esc(d.title)+(d.url&&/^https?:\/\//i.test(d.url)?'<a class="date-link" href="'+esc(d.url)+'" target="_blank" rel="noopener noreferrer"> 링크 ↗</a>':'')+'</div><div class="date-address">'+esc(d.location||'—')+'</div><div class="date-notes">'+esc(d.notes||'—')+'</div><label class="date-visit"><input type="checkbox" data-date-check="'+esc(r.id)+'" '+(d.visited?'checked':'')+' aria-label="'+esc(d.title)+' 방문 완료"></label><div class="date-actions"><button class="icon-btn date-edit" type="button" data-action="edit" data-id="'+esc(r.id)+'" aria-label="'+esc(d.title)+' 편집" '+(pending?'disabled':'')+'>'+ico('edit',true)+'</button><button class="date-delete" type="button" data-action="delete-date" data-id="'+esc(r.id)+'" aria-label="'+esc(d.title)+' 삭제" '+(pending?'disabled':'')+'>'+(pending?'삭제 중':'삭제')+'</button></div></div>'}).join('')+'</section>':'<section class="panel">'+empty('heart',dateStatus==='visited'?'아직 다녀온 곳이 없어요.':'함께 가고 싶은 장소를 기록해 보세요.')+'</section>');
 }
 function settings(){return head('설정','Work Scheduler')+'<section class="panel settings-block"><div class="section-head"><h2>위젯</h2></div><div class="setting-row"><div><p>PC · 내 할 일</p><small>작은 창에서 바로 확인하고 체크하기</small></div><button class="button secondary" data-act="widget-open">열기</button></div><div class="setting-row"><div><p>iPhone · 홈 화면 위젯</p><small>Scriptable 앱에서 전용 스크립트를 실행하세요.</small></div><button class="button secondary" data-act="widget-ios">설치 안내</button></div></section>'+'<section class="panel settings-block"><div class="section-head"><h2>우리의 기념일</h2></div><div class="setting-row"><div><p>'+esc(anniversary()||'기념일 미설정')+'</p><small>두 사람이 사귀기 시작한 날</small></div><button class="button secondary" data-act="anniversary">설정</button></div></section><section class="panel settings-block"><div class="section-head"><h2>계정</h2></div><div class="setting-row"><div><p>'+esc(names[role])+'</p><small>'+esc(cloud?user?.email:'미리보기 · 이 기기에만 저장')+'</small></div>'+(cloud?'<button class="button secondary" data-act="logout">로그아웃</button>':'')+'</div>'+(cloud?'<div class="setting-row"><div><p>비밀번호</p><small>현재 계정의 비밀번호 변경</small></div><button class="button secondary" data-act="change-password">변경</button></div>':'')+'<div class="setting-row"><div><p>공유 데이터</p><small>'+esc(cloud?syncLabel:'Supabase 설정 필요')+'</small></div>'+(cloud?'<button class="button secondary" data-act="refresh">새로고침</button>':'')+'</div></section><section class="panel settings-block"><div class="section-head"><h2>앱 사용 안내</h2></div><div class="setting-row"><div><p>홈 화면에 추가</p><small>iPhone: Safari 공유 버튼 → 홈 화면에 추가</small></div></div><div class="setting-row"><div><p>개인 일정·할 일은 나만 보기</p><small>개인 일정·할 일·운동 기록은 나만, 공동 일정·할 일과 가계부·데이트는 둘 다 볼 수 있습니다.</small></div></div>'+(!cloud?'<div class="setting-row"><div><p>미리보기 기록 초기화</p><small>이 기기의 테스트 기록만 삭제</small></div><button class="button danger" data-act="reset-demo">초기화</button></div>':'')+'</section>'}
-function render(){if(!ready)return;if(cloud){const plan=planForView();if(activeScope!==plan.key){activateScope(plan);void pull()}}if(widgetMode){if(cloud&&!loadedScope){AP.innerHTML='<main class="work-widget">'+viewLoading()+'</main>';return}renderWidget();return}const homeScroll=new Map(Array.from(AP.querySelectorAll?.('.home-card-scroll')||[],el=>[el.dataset.homeScroll,el.scrollTop]));const oldTx=AP.querySelector?.('.ledger-tx-scroll'),txScroll=oldTx?.dataset?.ledgerKey?{key:oldTx.dataset.ledgerKey,top:oldTx.scrollTop}:null;const oldGraph=AP.querySelector?.('.workout-graph-scroll'),graphScroll=oldGraph?.dataset?.month?{month:oldGraph.dataset.month,left:oldGraph.scrollLeft}:null;let contents=cloud&&!loadedScope?viewLoading():{home,calendar,ledger,mytasks:()=>tasksPage(false),sharedtasks:()=>tasksPage(true),legacy:legacyNotes,dates,travel:travelPage,birthdays:birthdaysPage,settings}[view]();AP.innerHTML='<div class="desktop-shell"><aside class="sidebar">'+nav()+'<div class="side-foot"><button class="nav-btn '+(view==='settings'?'active':'')+'" data-tab="settings">'+ico('settings')+' 설정</button><p class="small" style="padding:10px 12px"><span class="dot '+(cloud&&syncLabel==='공유 중'?'online':'')+'"></span>'+esc(cloud?syncLabel:'미리보기')+'</p></div></aside><main class="main">'+(!cloud?'<div class="demo-banner"><span>미리보기 · 이 기기에만 저장됩니다. 실제 개인정보는 연동 후 입력하세요.</span><button class="text-btn" data-tab="settings">설정</button></div>':'')+contents+'</main></div>'+nav(true);resizeQuickTask(AP.querySelector?.('[data-quick-task-input]'));restoreWorkoutGraph(graphScroll);const newTx=AP.querySelector?.('.ledger-tx-scroll');if(txScroll&&newTx?.dataset?.ledgerKey===txScroll.key)newTx.scrollTop=txScroll.top;for(const el of AP.querySelectorAll?.('.home-card-scroll')||[])if(homeScroll.has(el.dataset.homeScroll))el.scrollTop=homeScroll.get(el.dataset.homeScroll)}
+function render(){if(!ready)return;if(cloud){const plan=planForView();if(activeScope!==plan.key){activateScope(plan);void pull()}}if(widgetMode){if(cloud&&!loadedScope){AP.innerHTML='<main class="work-widget">'+viewLoading()+'</main>';return}renderWidget();return}const homeScroll=new Map(Array.from(AP.querySelectorAll?.('.home-card-scroll')||[],el=>[el.dataset.homeScroll,el.scrollTop]));const oldTx=AP.querySelector?.('.ledger-tx-scroll'),txScroll=oldTx?.dataset?.ledgerKey?{key:oldTx.dataset.ledgerKey,top:oldTx.scrollTop}:null;const oldGraph=AP.querySelector?.('.workout-graph-scroll'),graphScroll=oldGraph?.dataset?.month?{month:oldGraph.dataset.month,left:oldGraph.scrollLeft}:null;let contents=cloud&&!loadedScope?(view==='calendar'?calendarPending():view==='mytasks'&&personalMode==='meals'?head('식단 계획','나만 보기')+personalTabs()+mealDayNav()+viewLoading():viewLoading()):{home,calendar,ledger,mytasks:()=>tasksPage(false),sharedtasks:()=>tasksPage(true),legacy:legacyNotes,dates,travel:travelPage,birthdays:birthdaysPage,settings}[view]();AP.innerHTML='<div class="desktop-shell"><aside class="sidebar">'+nav()+'<div class="side-foot"><button class="nav-btn '+(view==='settings'?'active':'')+'" data-tab="settings">'+ico('settings')+' 설정</button><p class="small" style="padding:10px 12px"><span class="dot '+(cloud&&syncLabel==='공유 중'?'online':'')+'"></span>'+esc(cloud?syncLabel:'미리보기')+'</p></div></aside><main class="main">'+(!cloud?'<div class="demo-banner"><span>미리보기 · 이 기기에만 저장됩니다. 실제 개인정보는 연동 후 입력하세요.</span><button class="text-btn" data-tab="settings">설정</button></div>':'')+contents+'</main></div>'+nav(true);resizeQuickTask(AP.querySelector?.('[data-quick-task-input]'));restoreWorkoutGraph(graphScroll);const newTx=AP.querySelector?.('.ledger-tx-scroll');if(txScroll&&newTx?.dataset?.ledgerKey===txScroll.key)newTx.scrollTop=txScroll.top;for(const el of AP.querySelectorAll?.('.home-card-scroll')||[])if(homeScroll.has(el.dataset.homeScroll))el.scrollTop=homeScroll.get(el.dataset.homeScroll)}
 function widgetUrl(){
  const url=new URL('./',window.location.href);url.searchParams.set('widget','tasks');return url.href
 }
@@ -837,8 +915,8 @@ function excelImport(){modalShow('엑셀 내역 붙여넣기','<p class="small" 
 function excelCell(v){let x=String(v??'').replace(/[\t\r\n]/g,' ');return /^\s*[=+@-]/.test(x)?"'"+x:x}
 function excelText(){return [['구분','카테고리','날짜','결제수단','내용','금액'].join('\t'),...monthTransactions(ledgerMonth).map(r=>[r.data.flow==='income'?'수입':'지출',excelCell(r.data.category),r.occurrence,excelCell(r.data.flow==='income'?'':r.data.method),excelCell(r.data.title),Number(r.data.amount)].join('\t'))].join('\n')}
 async function excelExport(){let txt=excelText();try{if(!navigator.clipboard)throw Error();await navigator.clipboard.writeText(txt);toast('월별 내역을 복사했어요. 엑셀에 붙여넣으세요.')}catch{modal={};MR.innerHTML='<div class="modal-backdrop" data-act="close-bg"><section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>엑셀로 복사</h2><button class="icon-btn" data-act="close-modal">'+ico('close')+'</button></div><p class="small">아래 내용을 전체 선택하여 복사 후 엑셀에 붙여넣으세요.</p>'+textarea('월별 내역','export',txt)+'</section></div>';MR.querySelector('textarea').select()}}
-function edit(id){let r=rid(id);if(!r){toast('항목이 없거나 삭제되었어요');return}if(isWorkout(r)){workoutEditor(r);return}if(r.kind==='event'){if(isPrivateSchedule(r))privateEventEditor(r);else if(r.visibility==='shared')eventEditor(r);}if(r.kind==='transaction')txEditor(r);if(r.kind==='memo'){if(r.data.mode==='task'){if(taskRecords().some(x=>x.id===r.id))taskEditor(r);else toast('개인 할 일은 본인만 볼 수 있어요.');}else if(r.data.mode==='datewish')dateEditor(r);else if(r.data.mode==='birthday')birthdayEditor(r);else if(r.data.mode==='trip'){if(getTrip(r.id)){view='travel';selectedTripId=r.id;tripEditor(r)}}else if(!['anniversary','google_shared'].includes(r.data.mode))memoEditor(r)}}
-async function act(a){switch(a){case 'widget-open':openTaskWidget();break;case 'widget-full':openFullScheduler();break;case 'widget-ios':iosWidgetHelp();break;case 'widget-scope':widgetScope=widgetScope==='today'?'all':'today';render();break;case 'change-password':changePassword();break;case 'add-workout':{let f=MR.querySelector('form'),due=f?.querySelector('[name=due]');let prefill=due?{title:f.querySelector('[name=title]')?.value||'',date:due.value&&due.value<=today()?due.value:today(),notes:f.querySelector('[name=notes]')?.value||''}:{};workoutEditor(null,prefill);break;}case 'workout-prev':case 'workout-next':workoutMonth=shiftMonth(workoutMonth,a==='workout-prev'?-1:1);workoutChartDate='';render();break;case 'workout-current':workoutMonth=today().slice(0,7);workoutChartDate=today();render();break;case 'home-event-prev':moveHomeDate(-1);break;case 'home-event-next':moveHomeDate(1);break;case 'home-event-today':moveHomeDate(0);break;case 'add-event':eventEditor(null,'shared');break;case 'add-private-event':taskEditor(null,role);break;case 'add-tx':if(view==='home')ledgerMonth=today().slice(0,7);txEditor();break;case 'add-memo':memoEditor();break;case 'add-task':taskEditor();break;case 'add-datewish':dateEditor();break;case 'add-birthday':birthdayEditor();break;case 'add-trip':tripEditor();break;case 'trip-list':selectedTripId='';render();break;case 'edit-trip':{let r=getTrip();if(r)tripEditor(r);break;}case 'add-trip-item':tripItemEditor();break;case 'delete-trip':await deleteTravel();break;case 'anniversary':anniversaryEditor();break;case 'excel-import':excelImport();break;case 'excel-export':await excelExport();break;case 'legacy-mode':setTab('legacy');break;case 'tasks-mode':setTab('sharedtasks');break;case 'home-budget':ledgerMonth=today().slice(0,7);budgetEditor();break;case 'budget':budgetEditor();break;case 'cal-prev':case 'cal-next':month=shiftMonth(month,a==='cal-prev'?-1:1);selected=month+'-01';render();break;case 'today':selected=today();month=selected.slice(0,7);render();break;case 'ledger-prev':case 'ledger-next':ledgerMonth=shiftMonth(ledgerMonth,a==='ledger-prev'?-1:1);render();break;case 'close-modal':closeModal();break;case 'refresh':if(!loadedScope){syncLabel='불러오는 중';render()}if(await pull(true))toast('동기화 완료');else toast('동기화를 확인하지 못했어요');break;case 'logout':if(confirm('로그아웃할까요?')){clearSnapshots();let {error}=await db.auth.signOut({scope:'local'});if(error){toast('로그아웃하지 못했어요. 다시 시도해 주세요.');break}await applySession(null)}break;case 'reset-demo':if(confirm('이 기기의 미리보기 기록을 모두 삭제할까요?')){records=[];persistDemo();render();toast('초기화했어요')}break;case 'delete':{let r=modal?.r;if(!r)return;let msg=r.kind==='transaction'&&r.data.repeat?'반복 거래 원본 및 모든 반복 발생을 삭제할까요?':'이 항목을 삭제할까요?';if(!confirm(msg))return;let button=MR.querySelector('[data-act=delete]');button.disabled=true;try{await deleteRecord(r);closeModal();toast('삭제했어요')}catch(e){MR.querySelector('#editor-error').textContent=e.message;button.disabled=false}break}}}
+function edit(id){let r=rid(id);if(!r){toast('항목이 없거나 삭제되었어요');return}if(isMealPlan(r)){mealPlanEditor(r);return}if(isWorkout(r)){workoutEditor(r);return}if(r.kind==='event'){if(isPrivateSchedule(r))privateEventEditor(r);else if(r.visibility==='shared')eventEditor(r);}if(r.kind==='transaction')txEditor(r);if(r.kind==='memo'){if(r.data.mode==='task'){if(taskRecords().some(x=>x.id===r.id))taskEditor(r);else toast('개인 할 일은 본인만 볼 수 있어요.');}else if(r.data.mode==='datewish')dateEditor(r);else if(r.data.mode==='birthday')birthdayEditor(r);else if(r.data.mode==='trip'){if(getTrip(r.id)){view='travel';selectedTripId=r.id;tripEditor(r)}}else if(!['anniversary','google_shared'].includes(r.data.mode))memoEditor(r)}}
+async function act(a){switch(a){case 'add-meal':mealPlanEditor();break;case 'meal-prev':case 'meal-next':mealDay=plusDays(mealDay,a==='meal-prev'?-1:1);render();break;case 'meal-today':mealDay=today();render();break;case 'widget-open':openTaskWidget();break;case 'widget-full':openFullScheduler();break;case 'widget-ios':iosWidgetHelp();break;case 'widget-scope':widgetScope=widgetScope==='today'?'all':'today';render();break;case 'change-password':changePassword();break;case 'add-workout':{let f=MR.querySelector('form'),due=f?.querySelector('[name=due]');let prefill=due?{title:f.querySelector('[name=title]')?.value||'',date:due.value&&due.value<=today()?due.value:today(),notes:f.querySelector('[name=notes]')?.value||''}:{};workoutEditor(null,prefill);break;}case 'workout-prev':case 'workout-next':workoutMonth=shiftMonth(workoutMonth,a==='workout-prev'?-1:1);workoutChartDate='';render();break;case 'workout-current':workoutMonth=today().slice(0,7);workoutChartDate=today();render();break;case 'home-event-prev':moveHomeDate(-1);break;case 'home-event-next':moveHomeDate(1);break;case 'home-event-today':moveHomeDate(0);break;case 'add-event':eventEditor(null,'shared');break;case 'add-private-event':taskEditor(null,role);break;case 'add-tx':if(view==='home')ledgerMonth=today().slice(0,7);txEditor();break;case 'add-memo':memoEditor();break;case 'add-task':taskEditor();break;case 'add-datewish':dateEditor();break;case 'add-birthday':birthdayEditor();break;case 'add-trip':tripEditor();break;case 'trip-list':selectedTripId='';render();break;case 'edit-trip':{let r=getTrip();if(r)tripEditor(r);break;}case 'add-trip-item':tripItemEditor();break;case 'delete-trip':await deleteTravel();break;case 'anniversary':anniversaryEditor();break;case 'excel-import':excelImport();break;case 'excel-export':await excelExport();break;case 'legacy-mode':setTab('legacy');break;case 'tasks-mode':setTab('sharedtasks');break;case 'home-budget':ledgerMonth=today().slice(0,7);budgetEditor();break;case 'budget':budgetEditor();break;case 'cal-prev':case 'cal-next':month=shiftMonth(month,a==='cal-prev'?-1:1);selected=month+'-01';render();break;case 'today':selected=today();month=selected.slice(0,7);render();break;case 'ledger-prev':case 'ledger-next':ledgerMonth=shiftMonth(ledgerMonth,a==='ledger-prev'?-1:1);render();break;case 'close-modal':closeModal();break;case 'refresh':if(!loadedScope){syncLabel='불러오는 중';render()}if(await pull(true))toast('동기화 완료');else toast('동기화를 확인하지 못했어요');break;case 'logout':if(confirm('로그아웃할까요?')){clearSnapshots();let {error}=await db.auth.signOut({scope:'local'});if(error){toast('로그아웃하지 못했어요. 다시 시도해 주세요.');break}await applySession(null)}break;case 'reset-demo':if(confirm('이 기기의 미리보기 기록을 모두 삭제할까요?')){records=[];persistDemo();render();toast('초기화했어요')}break;case 'delete':{let r=modal?.r;if(!r)return;let msg=r.kind==='transaction'&&r.data.repeat?'반복 거래 원본 및 모든 반복 발생을 삭제할까요?':'이 항목을 삭제할까요?';if(!confirm(msg))return;let button=MR.querySelector('[data-act=delete]');button.disabled=true;try{await deleteRecord(r);closeModal();toast('삭제했어요')}catch(e){MR.querySelector('#editor-error').textContent=e.message;button.disabled=false}break}}}
 document.addEventListener('input',e=>{let el=e.target;if(el.matches('[data-quick-task-input]')){let key=el.dataset.quickTaskInput;if(key===taskPageKey()){quickTaskDrafts[key]=el.value;resizeQuickTask(el)}}else if(el.matches('[data-inline-task-input]')&&inlineTaskEdit?.id===el.dataset.inlineTaskInput){inlineTaskEdit.text=el.value}});
 document.addEventListener('submit',e=>{let f=e.target;if(f.matches('[data-quick-task-form]')){e.preventDefault();const el=f.querySelector('[data-quick-task-input]');void submitQuickTask(f.dataset.quickTaskForm,el.value)}else if(f.matches('[data-inline-task-form]')){e.preventDefault();void saveInlineTask(f.dataset.inlineTaskForm,f.querySelector('[data-inline-task-input]').value)}});
 document.addEventListener('dblclick',e=>{const title=e.target.closest('[data-inline-task-title]');if(title){e.preventDefault();beginInlineTask(title.dataset.inlineTaskTitle)}});
@@ -850,8 +928,11 @@ document.addEventListener('keydown',e=>{
  else if(el.matches?.('[data-inline-task-title]')&&['Enter','F2'].includes(e.key)){e.preventDefault();beginInlineTask(el.dataset.inlineTaskTitle)}
 });
 document.addEventListener('focusout',()=>{if(taskRefreshDeferred)setTimeout(()=>{if(taskRefreshDeferred&&!taskInputFocused()&&ready&&!modal)backgroundRender()},0)});
-document.addEventListener('click',e=>{let b=e.target.closest('button,[data-act=close-bg]');if(!b)return;if(b.dataset.tab){setTab(b.dataset.tab);return}if(b.dataset.tripOpen){if(view==='travel'&&getTrip(b.dataset.tripOpen)){selectedTripId=b.dataset.tripOpen;render();window.scrollTo(0,0)}return}if(b.dataset.tripAddDate){tripItemEditor(null,b.dataset.tripAddDate);return}if(b.dataset.tripItemEdit){tripItemEditor(b.dataset.tripItemEdit);return}if(b.dataset.tripItemDelete){void deleteTravelItem(b.dataset.tripItemDelete);return}if(b.dataset.txFilter){txFilter=b.dataset.txFilter;render();return}if(b.dataset.workoutDay){let date=b.dataset.workoutDay;if(view==='mytasks'&&personalMode==='workouts'&&date.slice(0,7)===workoutMonth&&date<=today()&&workoutChartDays([],workoutMonth).some(d=>d.date===date)){workoutChartDate=date;render()}return}if(b.dataset.personalMode){if(view==='mytasks'&&['tasks','workouts'].includes(b.dataset.personalMode)){personalMode=b.dataset.personalMode;render()}return}if(b.dataset.taskStatus){if(view==='mytasks'||view==='sharedtasks')taskStatuses[view]=b.dataset.taskStatus;render();return}if(b.dataset.dateStatus){dateStatus=b.dataset.dateStatus;render();return}if(b.dataset.addOwner){taskEditor(null,b.dataset.addOwner);return}if(b.dataset.date){selected=b.dataset.date;if(selected.slice(0,7)!==month){month=selected.slice(0,7);}render();return}if(b.dataset.action==='delete-date'){void deleteDateWish(b.dataset.id);return}if(b.dataset.action==='edit'){edit(b.dataset.id);return}if(b.dataset.act==='close-bg'){if(e.target===b)closeModal();return}if(b.dataset.act)void act(b.dataset.act)});
+document.addEventListener('click',e=>{let b=e.target.closest('button,[data-act=close-bg]');if(!b)return;if(b.dataset.tab){setTab(b.dataset.tab);return}if(b.dataset.tripOpen){if(view==='travel'&&getTrip(b.dataset.tripOpen)){selectedTripId=b.dataset.tripOpen;render();window.scrollTo(0,0)}return}if(b.dataset.tripAddDate){tripItemEditor(null,b.dataset.tripAddDate);return}if(b.dataset.tripItemEdit){tripItemEditor(b.dataset.tripItemEdit);return}if(b.dataset.tripItemDelete){void deleteTravelItem(b.dataset.tripItemDelete);return}if(b.dataset.txFilter){txFilter=b.dataset.txFilter;render();return}if(b.dataset.workoutDay){let date=b.dataset.workoutDay;if(view==='mytasks'&&personalMode==='workouts'&&date.slice(0,7)===workoutMonth&&date<=today()&&workoutChartDays([],workoutMonth).some(d=>d.date===date)){workoutChartDate=date;render()}return}if(b.dataset.mealAdd){if(view==='mytasks'&&personalMode==='meals')mealPlanEditor(null,b.dataset.mealAdd);return}if(b.dataset.personalMode){if(view==='mytasks'&&['tasks','workouts','meals'].includes(b.dataset.personalMode)){personalMode=b.dataset.personalMode;render()}return}if(b.dataset.taskStatus){if(view==='mytasks'||view==='sharedtasks')taskStatuses[view]=b.dataset.taskStatus;render();return}if(b.dataset.dateStatus){dateStatus=b.dataset.dateStatus;render();return}if(b.dataset.addOwner){taskEditor(null,b.dataset.addOwner);return}if(b.dataset.date){selected=b.dataset.date;if(selected.slice(0,7)!==month){month=selected.slice(0,7);}render();return}if(b.dataset.action==='delete-date'){void deleteDateWish(b.dataset.id);return}if(b.dataset.action==='edit'){edit(b.dataset.id);return}if(b.dataset.act==='close-bg'){if(e.target===b)closeModal();return}if(b.dataset.act)void act(b.dataset.act)});
 document.addEventListener('change',async e=>{let el=e.target;
+if(el.matches('[data-meal-day]')){if(view==='mytasks'&&personalMode==='meals'&&isDateKey(el.value)){mealDay=el.value;render()}return}
+if(el.matches('input[data-meal-check]')){let r=rid(el.dataset.mealCheck);if(!r||!ownMealPlan(r))return;el.disabled=true;try{await saveRecord({id:r.id,kind:'event',visibility:'private',data:{...r.data,done:el.checked}});render()}catch(e){toast(e.message);render()}return}
+
 if(el.matches('input[data-event-check]')){let r=rid(el.dataset.eventCheck),d=el.dataset.occurrence;if(!r||!isPrivateSchedule(r)||!matches(r,d))return;el.disabled=true;try{await saveRecord({id:r.id,kind:'event',visibility:'private',data:completedEventData(r,d,el.checked)});render()}catch(e){toast(e.message);render()}return}
 if(el.matches('input[data-task-check],input[data-date-check]')){let task=el.hasAttribute('data-task-check'),r=rid(task?el.dataset.taskCheck:el.dataset.dateCheck);if(!r||(task&&!taskRecords().some(x=>x.id===r.id)))return;el.disabled=true;try{await saveRecord({id:r.id,kind:'memo',visibility:r.visibility,data:{...r.data,[task?'done':'visited']:el.checked,...(task&&r.visibility==='private'?{completedOn:el.checked?(r.data.done&&r.data.completedOn||today()):''}:{})}});render()}catch(e){toast(e.message);render()}return}
 if(!el.matches('input[data-check]'))return;let r=rid(el.dataset.check);if(!r)return;let items=structuredClone(r.data.items),i=Number(el.dataset.index);if(!items[i])return;items[i].done=el.checked;el.disabled=true;try{await saveRecord({id:r.id,kind:'memo',visibility:'shared',data:{...r.data,items}});render()}catch(e){toast(e.message);render()}});

@@ -131,7 +131,7 @@ function widgetTasks(records, owner, slot, today) {
       if(d.done){if((d.completedOn||base)===today)done++;continue;}
       if(base>today){future++;continue;}
       rows.push({title,date:base,created:r.created_at||""});
-    } else if(r.kind==="event"&&d.mode!=="workout"&&d.date) {
+    } else if(r.kind==="event"&&d.mode!=="workout"&&d.mode!=="mealplan"&&d.date) {
       if(d.repeat&&d.repeat!=="none"){
         // Same legacy recurrence window as the web task list.
         for(let i=-7;i<=0;i++){
