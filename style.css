@@ -408,3 +408,55 @@ html.widget-mode{--rose:#587365;--rose-dark:#496352;--rose-soft:#e6eee8;--bg:#f5
 .trip-day .quick-entry-form{padding:12px 0 7px;border-top:0}
 .trip-page-nav{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}
 @media(max-width:760px){.quick-entry-form{gap:6px}.quick-entry-add{padding:9px 10px}.quick-entry-field textarea{padding:8px;font-size:16px}.quick-entry-hint{font-size:11px}}
+
+/* Direct list actions: compact, visible on touch devices, no nested buttons. */
+.record-list-row{gap:7px}
+.record-main{display:flex;align-items:center;gap:11px;flex:1;min-width:0;text-align:left;padding:0}
+.record-main .grow{min-width:0;overflow-wrap:anywhere}
+.record-delete{flex:none;color:var(--muted);width:34px;height:34px}
+.record-delete:hover,.record-delete:focus-visible{background:#f6e7e4;color:var(--rose-dark)}
+.record-delete:disabled{opacity:.45;cursor:wait}
+.task-row>.icon-btn,.meal-row>.icon-btn,.workout-row>.icon-btn,.birthday-row>.icon-btn,.memo-header>.icon-btn{flex:none}
+.task-row>.icon-btn:not(.record-delete),.meal-row>.icon-btn:not(.record-delete),.workout-row>.icon-btn:not(.record-delete){margin-right:-3px}
+@media(max-width:760px){
+ .record-list-row,.record-main{gap:7px}
+ .record-delete{width:32px;height:36px}
+ .task-row{gap:3px}
+ .task-row>.icon-btn,.meal-row>.icon-btn,.workout-row>.icon-btn,.birthday-row>.icon-btn{width:32px;min-height:36px}
+ .home-card-scroll .event-row .tag{max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .meal-row,.workout-row,.birthday-row{gap:6px}
+}
+
+/* Monthly meal journal: read every recorded date without switching days. */
+.meal-month-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:13px;flex-wrap:wrap}
+.meal-month-actions{display:flex;align-items:center;gap:8px}
+.meal-month-actions input{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:9px 10px;min-width:0}
+.meal-date-list{display:flex;flex-direction:column;gap:14px}
+.meal-date-section{padding:17px 20px}
+.meal-date-section.meal-date-active{border-top:3px solid var(--rose)}
+.meal-date-heading{margin-bottom:8px;align-items:center}
+.meal-date-heading h2{font-size:16px}
+.meal-current-label{color:var(--rose-dark)}
+.meal-date-content{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+.meal-date-meal{display:flex;min-width:0;align-items:flex-start;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.meal-type-label{color:var(--muted);font-size:13px;font-weight:700;flex:0 0 34px;padding-top:9px}
+.meal-date-items{flex:1;min-width:0}
+.meal-date-items .meal-row{border-top:0;gap:6px;padding:4px 0;align-items:center}
+.meal-date-items .meal-row+.meal-row{border-top:1px solid var(--line)}
+.meal-date-items .meal-check{margin:0}
+.meal-date-items .meal-row-content strong{font-size:14px}
+.meal-date-items .quick-entry-form{border:0;padding:1px 0 2px}
+.meal-date-items .quick-entry-field textarea{min-height:38px}
+.meal-date-items .quick-entry-add{min-height:38px}
+.meal-none{display:block;color:var(--muted);padding:8px 0;font-size:13px}
+@media(max-width:760px){
+ .meal-month-nav{gap:8px;align-items:center}
+ .meal-month-actions{gap:5px}
+ .meal-month-actions input{padding:7px 5px;font-size:13px}
+ .meal-month-actions .button{padding:8px 10px}
+ .meal-date-content{grid-template-columns:1fr}
+ .meal-date-section{padding:13px 12px}
+ .meal-date-meal{gap:5px;padding:7px 0}
+ .meal-type-label{flex-basis:32px;font-size:12px}
+ .meal-date-heading h2{font-size:15px}
+}
