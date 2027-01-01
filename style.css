@@ -460,3 +460,18 @@ html.widget-mode{--rose:#587365;--rose-dark:#496352;--rose-soft:#e6eee8;--bg:#f5
  .meal-type-label{flex-basis:32px;font-size:12px}
  .meal-date-heading h2{font-size:15px}
 }
+
+/* Always show the delete action as text, including on touch screens. */
+.task-row>.labeled-delete,.event-row>.labeled-delete{
+ display:inline-flex;align-items:center;justify-content:center;
+ flex:none;width:auto;min-width:44px;height:40px;padding:0 7px;
+ border-radius:8px;color:var(--rose-dark);font-size:12px;font-weight:600;
+ white-space:nowrap;
+}
+.task-row>.labeled-delete:hover,.event-row>.labeled-delete:hover{
+ background:#f6e7e4;color:var(--rose-dark);
+}
+@media(max-width:760px){
+ .task-row>.labeled-delete,.event-row>.labeled-delete{min-width:44px;min-height:44px;padding:0 5px}
+ .task-row>.tag,.record-main>.tag{flex:none}
+}
