@@ -437,7 +437,7 @@ html.widget-mode{--rose:#587365;--rose-dark:#496352;--rose-soft:#e6eee8;--bg:#f5
 .meal-date-heading{margin-bottom:8px;align-items:center}
 .meal-date-heading h2{font-size:16px}
 .meal-current-label{color:var(--rose-dark)}
-.meal-date-content{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
+.meal-date-content{display:grid;grid-template-columns:minmax(0,1fr)}
 .meal-date-meal{display:flex;min-width:0;align-items:flex-start;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
 .meal-type-label{color:var(--muted);font-size:13px;font-weight:700;flex:0 0 34px;padding-top:9px}
 .meal-date-items{flex:1;min-width:0}
